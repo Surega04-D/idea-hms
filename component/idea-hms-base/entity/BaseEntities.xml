@@ -1,0 +1,37 @@
+<entities>
+  <entity entity-name="Clinic" package="idea.hms">
+    <field name="organizationPartyId" type="id" is-pk="true"/>
+    <field name="name" type="text-medium"/>
+    <field name="address" type="text-long"/>
+    <field name="phone" type="text-short"/>
+    <field name="ownerUserId" type="id"/>
+    <field name="nextPatient" type="number-integer" default="1"/>
+    <field name="nextInvoice" type="number-integer" default="1"/>
+    <field name="nextReceipt" type="number-integer" default="1"/>
+  </entity>
+  <entity entity-name="Membership" package="idea.hms">
+    <field name="organizationPartyId" type="id" is-pk="true"/>
+    <field name="userId" type="id" is-pk="true"/>
+    <field name="role" type="text-short"/>
+    <field name="displayName" type="text-medium"/>
+    <field name="active" type="text-indicator" default="'Y'"/>
+    <relationship type="one" related="idea.hms.Clinic"/>
+  </entity>
+  <entity entity-name="AuditEvent" package="idea.hms">
+    <field name="auditEventId" type="id" is-pk="true"/>
+    <field name="organizationPartyId" type="id"/>
+    <field name="userId" type="id"/>
+    <field name="action" type="text-short"/>
+    <field name="targetId" type="id"/>
+    <field name="createdAt" type="date-time"/>
+    <index name="IDEA_AUDIT_ORG"><index-field name="organizationPartyId"/></index>
+  </entity>
+  <entity entity-name="RequestKey" package="idea.hms">
+    <field name="organizationPartyId" type="id" is-pk="true"/>
+    <field name="requestKey" type="id-long" is-pk="true"/>
+    <field name="userId" type="id"/>
+    <field name="action" type="text-short"/>
+    <field name="targetId" type="id"/>
+    <field name="payloadHash" type="text-medium"/>
+  </entity>
+</entities>

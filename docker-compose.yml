@@ -1,0 +1,51 @@
+name: idea-hms
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: idea_hms
+      POSTGRES_USER: idea_hms
+      POSTGRES_PASSWORD: ${IDEA_DB_PASSWORD:?Run scripts/Start-IdeaHms.ps1 first}
+      TZ: Asia/Kolkata
+    volumes: ["database:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U idea_hms -d idea_hms"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+  app:
+    build:
+      context: .
+      dockerfile: docs/infra/Dockerfile
+      args:
+        MOQUI_IMAGE: ${MOQUI_IMAGE:-zetaerp-moqui:clean-staging}
+    environment:
+      IDEA_DB_PASSWORD: ${IDEA_DB_PASSWORD}
+      IDEA_ENCRYPTION_KEY: ${IDEA_ENCRYPTION_KEY}
+      IDEA_ADMIN_PASSWORD: ${IDEA_ADMIN_PASSWORD}
+      TZ: Asia/Kolkata
+      JAVA_TOOL_OPTIONS: -Xms256m -Xmx1024m -Dbitronix.tm.serverId=idea-hms -Duser.timezone=Asia/Kolkata
+    depends_on:
+      db: { condition: service_healthy }
+    volumes:
+      - ./component:/opt/moqui/runtime/component:ro
+      - ./docs/infra/MoquiConf.xml:/opt/moqui/runtime/conf/IdeaConf.xml:ro
+      - runtime-log:/opt/moqui/runtime/log
+      - runtime-tx:/opt/moqui/runtime/txlog
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    restart: unless-stopped
+  proxy:
+    image: nginx:1.27-alpine
+    depends_on: [app]
+    ports: ["127.0.0.1:${IDEA_PORT:-4180}:8080"]
+    volumes:
+      - ./docs/infra/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./component/idea-hms-app/screen/assets:/usr/share/nginx/html/assets:ro
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+volumes:
+  database:
+  runtime-log:
+  runtime-tx:

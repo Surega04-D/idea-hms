@@ -1,0 +1,26 @@
+<services>
+  <service verb="bootstrap" noun="Installation" authenticate="anonymous-all" allow-remote="false">
+    <actions><script><![CDATA[
+      // One-time provisioning uses environment secrets, never request parameters.
+      def clinic = ec.entity.find('idea.hms.Clinic').condition('organizationPartyId','IDEA').disableAuthz().forUpdate(true).one()
+      if (!clinic || clinic.ownerUserId) return
+      String password = System.getenv('IDEA_ADMIN_PASSWORD')
+      if (!password || password.length() < 14) throw new IllegalStateException('Set IDEA_ADMIN_PASSWORD to a unique password of at least 14 characters.')
+      def out = ec.service.sync().name('org.moqui.impl.UserServices.create#UserAccount').disableAuthz()
+        .parameters([username:'owner',userFullName:'Clinic owner',newPassword:password,newPasswordVerify:password,requirePasswordChange:'N']).call()
+      if (ec.message.hasError() || !out.userId) throw new IllegalStateException('Owner provisioning failed. Check the local configuration.')
+      ec.entity.makeValue('idea.hms.Membership').setAll([organizationPartyId:'IDEA',userId:out.userId,role:'OWNER',displayName:'Clinic owner',active:'Y']).create()
+      clinic.ownerUserId = out.userId
+      clinic.update()
+    ]]></script></actions>
+  </service>
+  <service verb="get" noun="Access" authenticate="anonymous-all" allow-remote="false" transaction="ignore">
+    <out-parameters><parameter name="membership" type="Map"/></out-parameters>
+    <actions><script><![CDATA[
+      if (!ec.user.userId) throw new IllegalArgumentException('Please sign in to continue.')
+      def rows = ec.entity.find('idea.hms.Membership').condition('userId',ec.user.userId).condition('active','Y').disableAuthz().useCache(false).limit(2).list()
+      if (rows.size() != 1 || !(rows[0].role in ['OWNER','RECEPTION','DOCTOR'])) throw new IllegalArgumentException('Your account does not have access to this clinic.')
+      membership = new LinkedHashMap(rows[0])
+    ]]></script></actions>
+  </service>
+</services>

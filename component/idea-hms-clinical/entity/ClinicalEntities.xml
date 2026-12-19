@@ -1,0 +1,32 @@
+<entities>
+  <entity entity-name="Visit" package="idea.hms">
+    <field name="visitId" type="id" is-pk="true"/>
+    <field name="organizationPartyId" type="id"/>
+    <field name="patientId" type="id"/>
+    <field name="appointmentId" type="id"/>
+    <field name="doctorUserId" type="id"/>
+    <field name="status" type="text-short" default="'In progress'"/>
+    <field name="complaints" type="text-long"/>
+    <field name="history" type="text-long"/>
+    <field name="allergies" type="text-long"/>
+    <field name="vitals" type="text-long"/>
+    <field name="diagnosis" type="text-long"/>
+    <field name="prescription" type="text-long"/>
+    <field name="plan" type="text-long"/>
+    <field name="followUp" type="date"/>
+    <field name="startedAt" type="date-time"/>
+    <field name="completedAt" type="date-time"/>
+    <relationship type="one" related="idea.hms.Patient"/>
+    <index name="IDEA_VISIT_ORG"><index-field name="organizationPartyId"/><index-field name="patientId"/></index>
+    <index name="IDEA_VISIT_APPT" unique="true"><index-field name="appointmentId"/></index>
+  </entity>
+  <entity entity-name="VisitAmendment" package="idea.hms">
+    <field name="amendmentId" type="id" is-pk="true"/>
+    <field name="organizationPartyId" type="id"/>
+    <field name="visitId" type="id"/>
+    <field name="userId" type="id"/>
+    <field name="note" type="text-long"/>
+    <field name="createdAt" type="date-time"/>
+    <relationship type="one" related="idea.hms.Visit"/>
+  </entity>
+</entities>

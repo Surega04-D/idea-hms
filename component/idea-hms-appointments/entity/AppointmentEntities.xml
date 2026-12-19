@@ -1,0 +1,23 @@
+<entities>
+  <entity entity-name="Appointment" package="idea.hms">
+    <field name="appointmentId" type="id" is-pk="true"/>
+    <field name="organizationPartyId" type="id"/>
+    <field name="patientId" type="id"/>
+    <field name="doctorUserId" type="id"/>
+    <field name="startsAt" type="date-time"/>
+    <field name="endsAt" type="date-time"/>
+    <field name="reason" type="text-medium"/>
+    <field name="status" type="text-short" default="'Booked'"/>
+    <field name="createdAt" type="date-time"/>
+    <relationship type="one" related="idea.hms.Patient"/>
+    <index name="IDEA_APPT_ORG"><index-field name="organizationPartyId"/><index-field name="startsAt"/></index>
+  </entity>
+  <entity entity-name="DoctorSchedule" package="idea.hms">
+    <field name="organizationPartyId" type="id" is-pk="true"/>
+    <field name="doctorUserId" type="id" is-pk="true"/>
+    <field name="weekday" type="number-integer" is-pk="true"/>
+    <field name="opensAt" type="text-short"/>
+    <field name="closesAt" type="text-short"/>
+    <field name="slotMinutes" type="number-integer"/>
+  </entity>
+</entities>

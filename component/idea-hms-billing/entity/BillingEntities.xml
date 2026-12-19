@@ -1,0 +1,63 @@
+<entities>
+  <entity entity-name="Invoice" package="idea.hms">
+    <field name="invoiceId" type="id" is-pk="true"/>
+    <field name="organizationPartyId" type="id"/>
+    <field name="patientId" type="id"/>
+    <field name="visitId" type="id"/>
+    <field name="invoiceNumber" type="text-short"/>
+    <field name="status" type="text-short" default="'Draft'"/>
+    <field name="total" type="currency-amount"/>
+    <field name="issuedAt" type="date-time"/>
+    <field name="createdAt" type="date-time"/>
+    <field name="dueDate" type="date"/>
+    <field name="cancelReason" type="text-long"/>
+    <relationship type="one" related="idea.hms.Patient"/>
+    <index name="IDEA_INVOICE_NUM" unique="true"><index-field name="organizationPartyId"/><index-field name="invoiceNumber"/></index>
+    <index name="IDEA_INVOICE_ORG"><index-field name="organizationPartyId"/><index-field name="patientId"/></index>
+  </entity>
+  <entity entity-name="InvoiceLine" package="idea.hms">
+    <field name="invoiceLineId" type="id" is-pk="true"/>
+    <field name="organizationPartyId" type="id"/>
+    <field name="invoiceId" type="id"/>
+    <field name="description" type="text-medium"/>
+    <field name="quantity" type="number-decimal"/>
+    <field name="unitPrice" type="currency-amount"/>
+    <field name="amount" type="currency-amount"/>
+    <relationship type="one" related="idea.hms.Invoice"/>
+  </entity>
+  <entity entity-name="Receipt" package="idea.hms">
+    <field name="receiptId" type="id" is-pk="true"/>
+    <field name="organizationPartyId" type="id"/>
+    <field name="patientId" type="id"/>
+    <field name="receiptNumber" type="text-short"/>
+    <field name="amount" type="currency-amount"/>
+    <field name="method" type="text-short"/>
+    <field name="reference" type="text-medium"/>
+    <field name="createdAt" type="date-time"/>
+    <field name="createdBy" type="id"/>
+    <relationship type="one" related="idea.hms.Patient"/>
+    <index name="IDEA_RECEIPT_NUM" unique="true"><index-field name="organizationPartyId"/><index-field name="receiptNumber"/></index>
+    <index name="IDEA_RECEIPT_ORG"><index-field name="organizationPartyId"/><index-field name="patientId"/></index>
+  </entity>
+  <entity entity-name="Allocation" package="idea.hms">
+    <field name="allocationId" type="id" is-pk="true"/>
+    <field name="organizationPartyId" type="id"/>
+    <field name="receiptId" type="id"/>
+    <field name="invoiceId" type="id"/>
+    <field name="amount" type="currency-amount"/>
+    <field name="active" type="text-indicator" default="'Y'"/>
+    <field name="reversedAt" type="date-time"/>
+    <relationship type="one" related="idea.hms.Receipt"/>
+    <relationship type="one" related="idea.hms.Invoice"/>
+  </entity>
+  <entity entity-name="Refund" package="idea.hms">
+    <field name="refundId" type="id" is-pk="true"/>
+    <field name="organizationPartyId" type="id"/>
+    <field name="patientId" type="id"/>
+    <field name="amount" type="currency-amount"/>
+    <field name="reason" type="text-long"/>
+    <field name="createdAt" type="date-time"/>
+    <field name="createdBy" type="id"/>
+    <relationship type="one" related="idea.hms.Patient"/>
+  </entity>
+</entities>

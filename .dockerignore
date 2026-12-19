@@ -1,0 +1,8 @@
+.git
+.env
+.local
+node_modules
+output
+test-results
+playwright-report
+docs/branding

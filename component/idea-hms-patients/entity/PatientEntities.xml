@@ -1,0 +1,16 @@
+<entities>
+  <entity entity-name="Patient" package="idea.hms">
+    <field name="patientId" type="id" is-pk="true"/>
+    <field name="organizationPartyId" type="id"/>
+    <field name="mrn" type="text-short"/>
+    <field name="name" type="text-medium"/>
+    <field name="birthDate" type="date"/>
+    <field name="sex" type="text-short"/>
+    <field name="phone" type="text-short"/>
+    <field name="address" type="text-long"/>
+    <field name="createdAt" type="date-time"/>
+    <relationship type="one" related="idea.hms.Clinic"/>
+    <index name="IDEA_MRN" unique="true"><index-field name="organizationPartyId"/><index-field name="mrn"/></index>
+    <index name="IDEA_PATIENT_ORG"><index-field name="organizationPartyId"/></index>
+  </entity>
+</entities>

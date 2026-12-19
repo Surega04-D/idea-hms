@@ -1,0 +1,15 @@
+{
+  "name": "idea-hms",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "A focused clinic HMS by Ideastone Technologies, built as Moqui components.",
+  "scripts": {
+    "check": "python scripts/check.py && node --check component/idea-hms-app/screen/assets/app.js && node --check component/idea-hms-app/screen/assets/loading.js",
+    "test": "playwright test",
+    "test:headed": "playwright test --headed"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.1"
+  }
+}

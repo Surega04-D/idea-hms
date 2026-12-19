@@ -1,0 +1,76 @@
+<screen require-authentication="false" history="false">
+  <pre-actions>
+    <service-call name="idea.SecurityServices.bootstrap#Installation"/>
+  </pre-actions>
+  <transition name="session" read-only="true" begin-transaction="false">
+    <actions><service-call name="idea.SecurityServices.bootstrap#Installation"/><script><![CDATA[
+      ec.web.response.setHeader('Cache-Control','no-store')
+      if (!ec.user.userId) { ec.web.sendJsonResponse([ok:true,signedIn:false,csrf:ec.web.sessionToken]); return }
+      try {
+        def access=ec.service.sync().name('idea.SecurityServices.get#Access').call().membership
+        ec.web.sendJsonResponse([ok:true,signedIn:true,csrf:ec.web.sessionToken,user:[name:access.displayName,role:access.role]])
+      } catch (Exception ignored) { ec.web.sendJsonResponse([ok:true,signedIn:false,csrf:ec.web.sessionToken]) }
+    ]]></script></actions><default-response type="none"/>
+  </transition>
+  <transition name="login" method="post" begin-transaction="false">
+    <actions><script><![CDATA[
+      ec.web.response.setHeader('Cache-Control','no-store')
+      String username=(ec.web.requestParameters.username ?: '').toString().trim()
+      String password=(ec.web.requestParameters.password ?: '').toString()
+      if (!username || username.length()>60 || password.length()>200 || !ec.user.loginUser(username,password)) {
+        ec.message.clearAll(); ec.web.response.setStatus(401); ec.web.sendJsonResponse(groovy.json.JsonOutput.toJson([ok:false,error:'Sign-in failed. Check your credentials or try again after the lockout period.'])); return
+      }
+      try {
+        def access=ec.service.sync().name('idea.SecurityServices.get#Access').call()
+        if (ec.message.hasError() || !access?.membership) throw new IllegalArgumentException('Clinic access unavailable')
+        ec.web.request.changeSessionId()
+        ec.web.sendJsonResponse([ok:true,csrf:ec.web.sessionToken])
+      } catch (Exception ignored) {
+        ec.user.logoutUser(); ec.message.clearAll(); ec.web.response.setStatus(403)
+        ec.web.sendJsonResponse(groovy.json.JsonOutput.toJson([ok:false,error:'Your account does not have access to this clinic.']))
+      }
+    ]]></script></actions><default-response type="none"/>
+  </transition>
+  <transition name="logout" method="post" begin-transaction="false">
+    <actions><script>ec.user.logoutUser(); ec.web.sendJsonResponse([ok:true])</script></actions><default-response type="none"/>
+  </transition>
+  <transition name="state" read-only="true" begin-transaction="false">
+    <actions><script><![CDATA[
+      ec.web.response.setHeader('Cache-Control','no-store')
+      if (!ec.user.userId) { ec.web.response.setStatus(401); ec.web.sendJsonResponse(groovy.json.JsonOutput.toJson([ok:false,error:'Please sign in.'])); return }
+      try {
+        def out=ec.service.sync().name('idea.ClinicServices.get#State').call()
+        if (ec.message.hasError() || !out?.result) throw new IllegalArgumentException('Clinic access unavailable')
+        ec.message.clearAll()
+        ec.web.sendJsonResponse(out.result)
+      } catch (Exception ignored) {
+        ec.message.clearAll(); ec.web.response.setStatus(403); ec.web.sendJsonResponse(groovy.json.JsonOutput.toJson([ok:false,error:'Your clinic access is unavailable. Please sign in again.']))
+      }
+    ]]></script></actions><default-response type="none"/>
+  </transition>
+  <transition name="action" method="post" begin-transaction="false">
+    <actions><script><![CDATA[
+      ec.web.response.setHeader('Cache-Control','no-store')
+      if (!ec.user.userId) { ec.web.response.setStatus(401); ec.web.sendJsonResponse(groovy.json.JsonOutput.toJson([ok:false,error:'Please sign in.'])); return }
+      try {
+        def request=ec.web.requestParameters
+        if (!(request.payload instanceof Map)) throw new IllegalArgumentException('Invalid request.')
+        def out=ec.service.sync().name('idea.ClinicServices.execute#Action').parameters([action:request.action,payload:request.payload,requestKey:request.requestKey]).call()
+        if (ec.message.hasError() || !out?.result) {
+          String message=ec.web.request.getAttribute('ideaPublicError') ?: 'The operation could not be completed. Refresh and try again.'
+          ec.message.clearAll(); ec.web.response.setStatus(400); ec.web.sendJsonResponse(groovy.json.JsonOutput.toJson([ok:false,error:message])); return
+        }
+        ec.message.clearAll()
+        ec.web.sendJsonResponse(out.result)
+      } catch (Exception error) {
+        String message=error.message ?: 'The operation could not be completed.'
+        def cause=error
+        for (int i=0; cause.cause && i<10; i++) cause=cause.cause
+        if (cause instanceof IllegalArgumentException) message=cause.message
+        else message='The operation could not be completed. Refresh and try again.'
+        ec.message.clearAll(); ec.web.response.setStatus(400); ec.web.sendJsonResponse(groovy.json.JsonOutput.toJson([ok:false,error:message]))
+      }
+    ]]></script></actions><default-response type="none"/>
+  </transition>
+  <widgets><render-mode><text type="html" location="component://idea-hms-app/template/Index.html.ftl" template="true" no-boundary-comment="true"/></render-mode></widgets>
+</screen>

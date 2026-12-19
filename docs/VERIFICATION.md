@@ -1,0 +1,42 @@
+# Verification and release limits
+
+## Local acceptance
+
+The browser/API acceptance suite passed against real Moqui and PostgreSQL, with Chrome in headless mode. Fixtures use a separate generated clinic and fictional patient identity; its captured user and domain records are removed afterward.
+
+The suite verifies:
+
+- UI sign-in, registration, generated patient ID, booking and check-in.
+- Schedule-constrained booking and refusal of a duplicate occupied slot.
+- Assigned-doctor consultation, completed-record locking and amendments.
+- Reception clinical-data redaction and doctor financial-data redaction.
+- Draft exclusion from dues, server bill totals, issue and permanent number.
+- ₹1,000 bill → ₹600 receipt → ₹400 due → additional receipt and advance.
+- Duplicate and changed-key reuse protection; negative/over-precision amount rejection.
+- Advance application, insufficient-credit rejection, bill cancellation and bounded refunds.
+- Clinic-isolated listing plus foreign-ID rejection for patient, appointment, visit, invoice, receipt and staff actions.
+- CSRF denial, unauthenticated access denial and blocked framework endpoints.
+- Patient history and invoice content in the UI; printable bill, mobile navigation and page width.
+- Immediate loss of access for disabled staff, and native password change/new-password sign-in.
+
+The suite also sends simultaneous identical payment requests; both return the same receipt, without duplicate money entries. It passed again against a second freshly initialized PostgreSQL installation, including automatic owner provisioning, generated schema, mobile navigation and PDF printing.
+
+Source checks parse all application XML and verify internal-only services, POST/CSRF mutation declarations, security headers and local-secret exclusions. The JS modules are syntax checked. The dependency/runtime preparer verifies the pinned clean Moqui framework binary.
+
+Screenshots, invoice PDF, test results and failure traces remain in ignored output/ and test-results/ directories. They are not committed because future runs could contain sensitive records.
+
+## Reproduce
+
+Start Docker Desktop and the application. Run `npm ci`, `npm run check` and `npm test`. Chrome is required. If the owner's password has been changed, set IDEA_TEST_OWNER_PASSWORD in the test process environment to the current owner password; never commit it.
+
+The suite uses the configured local instance and creates an isolated verification clinic. For another local Compose project, set IDEA_TEST_URL and IDEA_TEST_PROJECT together. Never point these tests at a real hosted clinic.
+
+Restart the app after XML service/entity/config/template changes, then run `python scripts/wait_ready.py` before testing. New tables are created at startup; later deployed schema changes require versioned migrations.
+
+## Scope and limits
+
+This is a functional **v0.1.0 clinic application**, with an independent database and selected CARE business workflows implemented on Zenith's Moqui stack. It is not the complete CARE backend, a data migration, a clinical decision-support system or a completed public production deployment.
+
+The initial billing UI covers basic INR bills, receipts, outstanding balances and advances; no tax/insurance engine or bank/payment-gateway integration. Clinical history covers consultation text, vitals, allergies, diagnosis, treatment and follow-up; no file attachments, lab or pharmacy stock module. A consultation starts from a booked appointment.
+
+Read SECURITY.md for deployment, account recovery, encryption, backups and scaling limits. The CI workflow is supplied as a template in docs/infra/ci. GitHub rejected its activation because the publishing OAuth token lacks workflow scope. Local checks passed; no GitHub Actions run is claimed.

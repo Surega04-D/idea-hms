@@ -1,0 +1,333 @@
+<services>
+  <service verb="get" noun="State" authenticate="anonymous-all" allow-remote="false">
+    <out-parameters><parameter name="result" type="Map"/></out-parameters>
+    <actions><script><![CDATA[
+      def access = ec.service.sync().name('idea.SecurityServices.get#Access').call().membership
+      def org = access.organizationPartyId
+      def rows = { String type -> ec.entity.find('idea.hms.'+type).condition('organizationPartyId',org).disableAuthz().useCache(false).list().collect { new LinkedHashMap(it) } }
+      // Only whitelisted presentation fields leave this endpoint. No user account/password records.
+      def clean = { Map row, List fields -> row.subMap(fields) }
+      boolean clinical = access.role in ['OWNER','DOCTOR']
+      boolean billing = access.role in ['OWNER','RECEPTION']
+      def clinic = ec.entity.find('idea.hms.Clinic').condition('organizationPartyId',org).disableAuthz().one()
+      def patients = rows('Patient').collect { clean(it,['patientId','mrn','name','birthDate','sex','phone','address','createdAt']) }
+      def members = rows('Membership').findAll { it.active == 'Y' }.collect { clean(it,['userId','displayName','role']) }
+      def appointments = rows('Appointment').collect { clean(it,['appointmentId','patientId','doctorUserId','startsAt','endsAt','reason','status']) }
+      def visits = clinical ? rows('Visit').collect { clean(it,['visitId','patientId','appointmentId','doctorUserId','status','complaints','history','allergies','vitals','diagnosis','prescription','plan','followUp','startedAt','completedAt']) } : []
+      def amendments = clinical ? rows('VisitAmendment').collect { clean(it,['amendmentId','visitId','userId','note','createdAt']) } : []
+      def invoices = billing ? rows('Invoice') : []
+      def lines = billing ? rows('InvoiceLine') : []
+      def receipts = billing ? rows('Receipt') : []
+      def allocations = billing ? rows('Allocation').findAll { it.active != 'N' } : []
+      def refunds = billing ? rows('Refund') : []
+      def sum = { list -> list.sum { it.amount ?: BigDecimal.ZERO } ?: BigDecimal.ZERO }
+      def balances = [:]
+      patients.each { p ->
+        def inv = invoices.findAll { it.patientId == p.patientId && it.status == 'Issued' }
+        def rec = receipts.findAll { it.patientId == p.patientId }
+        def ref = refunds.findAll { it.patientId == p.patientId }
+        def gross = inv.sum { it.total ?: BigDecimal.ZERO } ?: BigDecimal.ZERO
+        def received = sum(rec) - sum(ref)
+        def paid = sum(allocations.findAll { a -> inv.any { it.invoiceId == a.invoiceId } })
+        balances[p.patientId] = [billed:gross,received:received,due:gross-paid,advance:received-paid]
+      }
+      invoices.each { inv -> inv.paid = sum(allocations.findAll { it.invoiceId == inv.invoiceId }); inv.due = inv.status == 'Issued' ? inv.total-inv.paid : BigDecimal.ZERO }
+      result = [ok:true,user:[userId:ec.user.userId,name:access.displayName,role:access.role],clinic:clean(new LinkedHashMap(clinic),['name','phone','address']),patients:patients,members:members,appointments:appointments,visits:visits,amendments:amendments,schedules:rows('DoctorSchedule'),invoices:invoices,lines:lines,receipts:receipts,refunds:refunds,balances:balances,
+        audit:access.role == 'OWNER' ? rows('AuditEvent').sort { a,b -> b.createdAt <=> a.createdAt }.take(100).collect { clean(it,['action','targetId','userId','createdAt']) } : []]
+      ec.entity.makeValue('idea.hms.AuditEvent').setAll([auditEventId:UUID.randomUUID().toString(),organizationPartyId:org,userId:ec.user.userId,action:clinical ? 'clinical.workspace.read' : 'workspace.read',createdAt:ec.user.nowTimestamp]).create()
+    ]]></script></actions>
+  </service>
+  <service verb="execute" noun="Action" authenticate="anonymous-all" allow-remote="false">
+    <in-parameters><parameter name="action" required="true"/><parameter name="payload" type="Map" required="true"/><parameter name="requestKey" required="true"/></in-parameters>
+    <out-parameters><parameter name="result" type="Map"/></out-parameters>
+    <actions><script><![CDATA[
+      def member = ec.service.sync().name('idea.SecurityServices.get#Access').call().membership
+      String org = member.organizationPartyId
+      String role = member.role
+      def fail = { String message ->
+        ec.web?.request?.setAttribute('ideaPublicError',message)
+        throw new IllegalArgumentException(message)
+      }
+      def allow = { List roles -> if (!(role in roles)) fail('Your role does not allow this action.') }
+      // The clinic row is a database lock, shared across workers, serializing clinic writes.
+      // This protects scheduling overlaps, receipt allocation and sequential numbers together.
+      def clinic = ec.entity.find('idea.hms.Clinic').condition('organizationPartyId',org).disableAuthz().useCache(false).forUpdate(true).one()
+      if (!requestKey || requestKey.length() > 80) fail('A valid request key is required.')
+      // Never retain an additional digest of password material in the request ledger.
+      def fingerprintPayload=new LinkedHashMap(payload)
+      ['password','oldPassword','newPassword','confirmPassword'].each { fingerprintPayload.remove(it) }
+      def digest = java.security.MessageDigest.getInstance('SHA-256').digest(groovy.json.JsonOutput.toJson(fingerprintPayload).getBytes('UTF-8')).encodeHex().toString()
+      def prior = ec.entity.find('idea.hms.RequestKey').condition('organizationPartyId',org).condition('requestKey',requestKey).disableAuthz().one()
+      if (prior) {
+        if (prior.userId != ec.user.userId || prior.action != action || prior.payloadHash != digest) fail('This request key was already used for another operation.')
+        result = [ok:true,id:prior.targetId,replayed:true]; return
+      }
+      def query = { String type ->
+        def q = ec.entity.find('idea.hms.'+type).condition('organizationPartyId',org).disableAuthz().useCache(false)
+        if (type == 'Allocation') q.condition('active','Y')
+        q
+      }
+      def get = { String type, String key, value ->
+        if (!value) fail('Select a valid record.')
+        def row = query(type).condition(key,value).forUpdate(true).one()
+        // Moqui one() may optimize by primary key; check the returned row as well.
+        if (!row || row.organizationPartyId != org) fail('Record not found in your clinic.')
+        row
+      }
+      def text = { String key, int max, boolean required = false ->
+        String value = (payload[key] ?: '').toString().trim()
+        if ((required && !value) || value.length() > max) fail('Check '+key+' (maximum '+max+' characters).')
+        value
+      }
+      def money = { value ->
+        try {
+          def n = new BigDecimal(value.toString())
+          if (n.scale() > 2 || n < 0 || n > 99999999) fail('Use an amount from 0 to 99,999,999 with up to two decimals.')
+          n.setScale(2)
+        } catch (Exception e) { fail('Enter a valid amount with up to two decimals.') }
+      }
+      def now = ec.user.nowTimestamp
+      def id = { UUID.randomUUID().toString() }
+      def create = { String type, Map fields -> ec.entity.makeValue('idea.hms.'+type).setAll([organizationPartyId:org]+fields).create() }
+      def date = { value ->
+        try { def d = java.time.LocalDate.parse(value.toString()); java.sql.Date.valueOf(d) }
+        catch (Exception e) { fail('Enter a valid date.') }
+      }
+      def audit = { String target -> create('AuditEvent',[auditEventId:id(),userId:ec.user.userId,action:action,targetId:target,createdAt:now]) }
+      def sum = { list -> list.sum { it.amount ?: BigDecimal.ZERO } ?: BigDecimal.ZERO }
+      def available = { String patientId ->
+        def all = query('Receipt').condition('patientId',patientId).list()
+        sum(all)-sum(query('Allocation').condition('receiptId','in',all.collect { it.receiptId } ?: ['_NONE_']).list())-sum(query('Refund').condition('patientId',patientId).list())
+      }
+      def allocate = { invoice, BigDecimal amount ->
+        def budget = amount
+        // Refunds reduce the aggregate credit pool; only the validated budget is allocated.
+        query('Receipt').condition('patientId',invoice.patientId).orderBy('createdAt').list().each { receipt ->
+          if (budget > 0) {
+            def free = receipt.amount-sum(query('Allocation').condition('receiptId',receipt.receiptId).list())
+            def take = free.min(budget)
+            if (take > 0) { create('Allocation',[allocationId:id(),receiptId:receipt.receiptId,invoiceId:invoice.invoiceId,amount:take]); budget -= take }
+          }
+        }
+        if (budget > 0) fail('The available advance changed. Please try again.')
+      }
+      String target
+      switch (action) {
+        case 'patient.save': {
+          allow(['OWNER','RECEPTION'])
+          def fields = [name:text('name',200,true),phone:text('phone',30,true),sex:text('sex',20,true),address:text('address',2000),birthDate:date(payload.birthDate)]
+          if (!(fields.sex in ['Female','Male','Other','Unknown'])) fail('Choose a valid sex.')
+          if (fields.birthDate.after(new java.util.Date())) fail('Birth date must not be in the future.')
+          if (!(fields.phone ==~ /[+0-9() .-]{6,30}/)) fail('Enter a valid phone number.')
+          if (payload.patientId) {
+            def patient = get('Patient','patientId',payload.patientId); patient.setAll(fields).update(); target = patient.patientId
+          } else {
+            target = id(); def number = clinic.nextPatient as int; clinic.nextPatient = number+1; clinic.update()
+            create('Patient',fields+[patientId:target,mrn:'IH-'+number.toString().padLeft(5,'0'),createdAt:now])
+          }
+          break
+        }
+        case 'appointment.book':
+        case 'appointment.reschedule': {
+          allow(['OWNER','RECEPTION'])
+          def patient = get('Patient','patientId',payload.patientId)
+          def doctor = get('Membership','userId',payload.doctorUserId)
+          if (doctor.active != 'Y' || !(doctor.role in ['OWNER','DOCTOR'])) fail('Select an active doctor.')
+          java.time.LocalDateTime local
+          try { local = java.time.LocalDateTime.parse(payload.startsAt.toString()) } catch (Exception e) { fail('Select a valid appointment date and time.') }
+          if (local.isBefore(java.time.LocalDateTime.now().minusMinutes(1))) fail('Choose an appointment time in the future.')
+          def schedule = query('DoctorSchedule').condition('doctorUserId',doctor.userId).condition('weekday',local.dayOfWeek.value).one()
+          if (!schedule) fail('This doctor has no availability on that day. Add availability in Settings.')
+          int minutes = schedule.slotMinutes as int
+          def endLocal = local.plusMinutes(minutes)
+          def opens = java.time.LocalTime.parse(schedule.opensAt)
+          def closes = java.time.LocalTime.parse(schedule.closesAt)
+          if (local.toLocalTime().isBefore(opens) || endLocal.toLocalTime().isAfter(closes) || java.time.Duration.between(opens,local.toLocalTime()).toMinutes() % minutes != 0) fail('Choose a time within the doctor\'s available slots.')
+          def start = java.sql.Timestamp.valueOf(local); def end = java.sql.Timestamp.valueOf(endLocal)
+          def overlaps = query('Appointment').condition('doctorUserId',doctor.userId).condition('startsAt','less',end).condition('endsAt','greater',start).list().findAll { !(it.status in ['Cancelled','No show']) && it.appointmentId != payload.appointmentId }
+          if (overlaps) fail('That slot is already booked. Choose another time.')
+          def patientOverlaps=query('Appointment').condition('patientId',patient.patientId).condition('startsAt','less',end).condition('endsAt','greater',start).list().findAll { !(it.status in ['Cancelled','No show']) && it.appointmentId != payload.appointmentId }
+          if (patientOverlaps) fail('This patient already has an appointment at that time.')
+          def fields = [patientId:patient.patientId,doctorUserId:doctor.userId,startsAt:start,endsAt:end,reason:text('reason',500)]
+          if (action == 'appointment.reschedule') {
+            def appt = get('Appointment','appointmentId',payload.appointmentId)
+            if (appt.status != 'Booked' || appt.patientId != patient.patientId) fail('Only a booked appointment can be rescheduled.')
+            appt.setAll(fields).update(); target = appt.appointmentId
+          } else {
+            target=id(); create('Appointment',fields+[appointmentId:target,status:'Booked',createdAt:now])
+          }
+          break
+        }
+        case 'appointment.status': {
+          allow(['OWNER','RECEPTION'])
+          def appt = get('Appointment','appointmentId',payload.appointmentId)
+          def permitted = ['Booked':['Checked in','Cancelled','No show'],'Checked in':['Cancelled']]
+          if (!(payload.status in (permitted[appt.status] ?: []))) fail('That appointment status change is not available.')
+          appt.status=payload.status; appt.update(); target=appt.appointmentId
+          break
+        }
+        case 'visit.start': {
+          allow(['OWNER','DOCTOR'])
+          def appt = get('Appointment','appointmentId',payload.appointmentId)
+          if (role == 'DOCTOR' && appt.doctorUserId != ec.user.userId) fail('Only the assigned doctor can start this consultation.')
+          def existing = query('Visit').condition('appointmentId',appt.appointmentId).one()
+          if (existing) { target = existing.visitId; break }
+          if (!(appt.status in ['Booked','Checked in'])) fail('This appointment cannot start a consultation.')
+          if (appt.startsAt.toLocalDateTime().toLocalDate() != java.time.LocalDate.now()) fail('Start the consultation on the appointment date.')
+          target=id(); create('Visit',[visitId:target,patientId:appt.patientId,appointmentId:appt.appointmentId,doctorUserId:appt.doctorUserId,status:'In progress',startedAt:now])
+          appt.status='In consultation'; appt.update()
+          break
+        }
+        case 'visit.save': {
+          allow(['OWNER','DOCTOR'])
+          def visit = get('Visit','visitId',payload.visitId)
+          if (role == 'DOCTOR' && visit.doctorUserId != ec.user.userId) fail('Only the treating doctor can edit this consultation.')
+          if (visit.status != 'In progress') fail('Completed visits are locked. Add an amendment instead.')
+          def fields = [:]
+          ['complaints','history','allergies','vitals','diagnosis','prescription','plan'].each { fields[it]=text(it,10000) }
+          fields.followUp = payload.followUp ? date(payload.followUp) : null
+          if (payload.complete == true) {
+            if (!fields.complaints || !fields.diagnosis) fail('Add the complaints and diagnosis before completing the visit.')
+            fields.status='Completed'; fields.completedAt=now
+            def appt = get('Appointment','appointmentId',visit.appointmentId); appt.status='Completed'; appt.update()
+          }
+          visit.setAll(fields).update(); target=visit.visitId
+          break
+        }
+        case 'visit.amend': {
+          allow(['OWNER','DOCTOR'])
+          def visit = get('Visit','visitId',payload.visitId)
+          if (visit.status != 'Completed') fail('Complete the visit before adding an amendment.')
+          if (role == 'DOCTOR' && visit.doctorUserId != ec.user.userId) fail('Only the treating doctor can amend this visit.')
+          target=id(); create('VisitAmendment',[amendmentId:target,visitId:visit.visitId,userId:ec.user.userId,note:text('note',10000,true),createdAt:now])
+          break
+        }
+        case 'invoice.create': {
+          allow(['OWNER','RECEPTION'])
+          def patient = get('Patient','patientId',payload.patientId)
+          if (payload.visitId) { def v = get('Visit','visitId',payload.visitId); if (v.patientId != patient.patientId) fail('The selected visit belongs to another patient.') }
+          if (!(payload.lines instanceof List) || payload.lines.size() < 1 || payload.lines.size() > 30) fail('Add between 1 and 30 bill items.')
+          def validated = payload.lines.collect { line ->
+            String description = (line.description ?: '').toString().trim()
+            if (!description || description.length() > 200) fail('Add a description to each bill item.')
+            def price = money(line.unitPrice); def quantity = money(line.quantity)
+            if (quantity <= 0 || quantity > 10000) fail('Each quantity must be greater than zero and at most 10,000.')
+            [description:description,unitPrice:price,quantity:quantity,amount:(price*quantity).setScale(2,java.math.RoundingMode.HALF_UP)]
+          }
+          def total = sum(validated)
+          if (total <= 0 || total > 99999999) fail('Bill total must be greater than zero and at most 99,999,999.')
+          target=id()
+          create('Invoice',[invoiceId:target,patientId:patient.patientId,visitId:payload.visitId ?: null,status:'Draft',total:total,createdAt:now,dueDate:payload.dueDate ? date(payload.dueDate) : null])
+          validated.each { create('InvoiceLine',it+[invoiceLineId:id(),invoiceId:target]) }
+          break
+        }
+        case 'invoice.issue': {
+          allow(['OWNER','RECEPTION'])
+          def invoice = get('Invoice','invoiceId',payload.invoiceId)
+          if (invoice.status != 'Draft') fail('Only a draft bill can be issued.')
+          int number=clinic.nextInvoice as int; clinic.nextInvoice=number+1; clinic.update()
+          invoice.invoiceNumber='INV-'+number.toString().padLeft(5,'0'); invoice.status='Issued'; invoice.issuedAt=now; invoice.update(); target=invoice.invoiceId
+          break
+        }
+        case 'invoice.cancel': {
+          allow(['OWNER'])
+          def invoice = get('Invoice','invoiceId',payload.invoiceId)
+          if (!(invoice.status in ['Draft','Issued'])) fail('This bill is already cancelled.')
+          // Original bill and receipt records remain. Allocated funds return to advance.
+          query('Allocation').condition('invoiceId',invoice.invoiceId).list().each { it.active='N'; it.reversedAt=now; it.update() }
+          invoice.status='Cancelled'; invoice.cancelReason=text('reason',1000,true); invoice.update(); target=invoice.invoiceId
+          break
+        }
+        case 'receipt.create': {
+          allow(['OWNER','RECEPTION'])
+          def patient = get('Patient','patientId',payload.patientId)
+          def amount = money(payload.amount)
+          if (amount <= 0) fail('Payment must be greater than zero.')
+          if (!(payload.method in ['Cash','UPI','Card','Bank transfer'])) fail('Select a payment method.')
+          def invoice = payload.invoiceId ? get('Invoice','invoiceId',payload.invoiceId) : null
+          if (invoice && (invoice.patientId != patient.patientId || invoice.status != 'Issued')) fail('Select an issued bill belonging to this patient.')
+          int number=clinic.nextReceipt as int; clinic.nextReceipt=number+1; clinic.update()
+          target=id(); create('Receipt',[receiptId:target,patientId:patient.patientId,receiptNumber:'RCT-'+number.toString().padLeft(5,'0'),amount:amount,method:payload.method,reference:text('reference',200),createdAt:now,createdBy:ec.user.userId])
+          if (invoice) {
+            def remaining=invoice.total-sum(query('Allocation').condition('invoiceId',invoice.invoiceId).list())
+            def take=amount.min(remaining)
+            if (take > 0) create('Allocation',[allocationId:id(),receiptId:target,invoiceId:invoice.invoiceId,amount:take])
+          }
+          break
+        }
+        case 'advance.apply': {
+          allow(['OWNER','RECEPTION'])
+          def invoice = get('Invoice','invoiceId',payload.invoiceId)
+          if (invoice.status != 'Issued') fail('Select an issued bill.')
+          def requested = money(payload.amount)
+          def remaining=invoice.total-sum(query('Allocation').condition('invoiceId',invoice.invoiceId).list())
+          if (requested <= 0 || requested > remaining || requested > available(invoice.patientId)) fail('Amount must fit both the available advance and the bill balance.')
+          allocate(invoice,requested); target=invoice.invoiceId
+          break
+        }
+        case 'refund.create': {
+          allow(['OWNER'])
+          def patient = get('Patient','patientId',payload.patientId)
+          def amount=money(payload.amount)
+          if (amount <= 0 || amount > available(patient.patientId)) fail('Refund must be within the available advance. Cancel a bill first if applicable.')
+          target=id(); create('Refund',[refundId:target,patientId:patient.patientId,amount:amount,reason:text('reason',1000,true),createdAt:now,createdBy:ec.user.userId])
+          break
+        }
+        case 'schedule.save': {
+          allow(['OWNER'])
+          def doctor=get('Membership','userId',payload.doctorUserId)
+          if (!(doctor.role in ['DOCTOR','OWNER']) || doctor.active != 'Y') fail('Select an active doctor.')
+          int weekday=(payload.weekday ?: 0) as int; int slot=(payload.slotMinutes ?: 0) as int
+          if (weekday < 1 || weekday > 7 || !(slot in [10,15,20,30,45,60])) fail('Select a valid weekday and slot duration.')
+          def opens=java.time.LocalTime.parse(text('opensAt',5,true)); def closes=java.time.LocalTime.parse(text('closesAt',5,true))
+          if (!closes.isAfter(opens) || java.time.Duration.between(opens,closes).toMinutes() < slot) fail('Closing time must allow at least one appointment.')
+          def schedule=query('DoctorSchedule').condition('doctorUserId',doctor.userId).condition('weekday',weekday).one()
+          def fields=[doctorUserId:doctor.userId,weekday:weekday,opensAt:opens.toString(),closesAt:closes.toString(),slotMinutes:slot]
+          if (schedule) schedule.setAll(fields).update(); else create('DoctorSchedule',fields)
+          target=doctor.userId
+          break
+        }
+        case 'clinic.save': {
+          allow(['OWNER'])
+          clinic.setAll([name:text('name',200,true),phone:text('phone',30),address:text('address',2000)]).update(); target=org
+          break
+        }
+        case 'staff.create': {
+          allow(['OWNER'])
+          String username=text('username',60,true)
+          if (!(username ==~ /[a-zA-Z0-9_.-]{3,60}/)) fail('Use 3–60 letters, numbers, dots, underscores or hyphens for the username.')
+          if (!(payload.role in ['DOCTOR','RECEPTION'])) fail('Choose Doctor or Reception/Cashier.')
+          def password=text('password',200,true)
+          if (password.length() < 14) fail('Use a unique password of at least 14 characters.')
+          def displayName=text('displayName',200,true)
+          def out=ec.service.sync().name('org.moqui.impl.UserServices.create#UserAccount').disableAuthz().parameters([username:username,userFullName:displayName,newPassword:password,newPasswordVerify:password,requirePasswordChange:'N']).call()
+          if (ec.message.hasError() || !out.userId) fail('Account could not be created. Check the username and password requirements.')
+          target=out.userId; create('Membership',[userId:target,role:payload.role,displayName:displayName,active:'Y'])
+          break
+        }
+        case 'password.change': {
+          def previous=text('oldPassword',200,true)
+          def next=text('newPassword',200,true)
+          if (next.length() < 14 || next != payload.confirmPassword) fail('Use a password of at least 14 characters and matching confirmation.')
+          if (!ec.user.loginUser(ec.user.username,previous)) fail('The current password is incorrect. Please try again later if your account is locked.')
+          def changed=ec.service.sync().name('org.moqui.impl.UserServices.update#Password').disableAuthz().parameters([userId:ec.user.userId,oldPassword:previous,newPassword:next,newPasswordVerify:next]).call()
+          if (ec.message.hasError() || !changed?.updateSuccessful) fail('Password could not be changed. Use a new password with a digit and a symbol.')
+          target=ec.user.userId
+          break
+        }
+        case 'staff.disable': {
+          allow(['OWNER'])
+          def staff=get('Membership','userId',payload.userId)
+          if (staff.role == 'OWNER' || staff.userId == ec.user.userId) fail('The owner account cannot be disabled here.')
+          staff.active='N'; staff.update(); target=staff.userId
+          break
+        }
+        default: fail('Unknown action.')
+      }
+      if (ec.message.hasError()) throw new IllegalArgumentException('The operation could not be completed.')
+      audit(target)
+      create('RequestKey',[requestKey:requestKey,userId:ec.user.userId,action:action,targetId:target,payloadHash:digest])
+      result=[ok:true,id:target]
+    ]]></script></actions>
+  </service>
+</services>

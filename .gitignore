@@ -1,0 +1,10 @@
+.env
+.local/
+output/
+node_modules/
+test-results/
+playwright-report/
+*.log
+*.pem
+*.key
+__pycache__/

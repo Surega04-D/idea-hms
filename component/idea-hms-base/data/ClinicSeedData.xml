@@ -1,0 +1,3 @@
+<entity-facade-xml type="seed">
+  <idea.hms.Clinic organizationPartyId="IDEA" name="Your clinic" nextPatient="1" nextInvoice="1" nextReceipt="1"/>
+</entity-facade-xml>
