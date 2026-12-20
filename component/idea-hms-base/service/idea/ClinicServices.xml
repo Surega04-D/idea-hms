@@ -308,20 +308,21 @@
           if (!(username ==~ /[a-zA-Z0-9_.-]{3,60}/)) fail('Use 3–60 letters, numbers, dots, underscores or hyphens for the username.')
           if (!(payload.role in ['DOCTOR','RECEPTION'])) fail('Choose Doctor or Reception/Cashier.')
           def password=text('password',200,true)
-          if (password.length() < 14) fail('Use a unique password of at least 14 characters.')
           def displayName=text('displayName',200,true)
           def out=ec.service.sync().name('org.moqui.impl.UserServices.create#UserAccount').disableAuthz().parameters([username:username,userFullName:displayName,newPassword:password,newPasswordVerify:password,requirePasswordChange:'N']).call()
-          if (ec.message.hasError() || !out.userId) fail('Account could not be created. Check the username and password requirements.')
+          if (ec.message.hasError() || !out.userId) fail('Account could not be created. Check the username.')
           target=out.userId; create('Membership',[userId:target,role:payload.role,displayName:displayName,active:'Y'])
           break
         }
         case 'password.change': {
           def previous=text('oldPassword',200,true)
           def next=text('newPassword',200,true)
-          if (next.length() < 14 || next != payload.confirmPassword) fail('Use a password of at least 14 characters and matching confirmation.')
+          if (next != payload.confirmPassword) fail('The password confirmation does not match.')
+          // Staff passwords carry no strength rule. Owner accounts keep the 14-character, digit and symbol rule here, since the framework minimum is 1.
+          if (role == 'OWNER' && (next.length() < 14 || !(next =~ /[0-9]/) || !(next =~ /[^a-zA-Z0-9]/))) fail('Use a password of at least 14 characters, including a number and a symbol.')
           if (!ec.user.loginUser(ec.user.username,previous)) fail('The current password is incorrect. Please try again later if your account is locked.')
           def changed=ec.service.sync().name('org.moqui.impl.UserServices.update#Password').disableAuthz().parameters([userId:ec.user.userId,oldPassword:previous,newPassword:next,newPasswordVerify:next]).call()
-          if (ec.message.hasError() || !changed?.updateSuccessful) fail('Password could not be changed. Use a new password with a digit and a symbol.')
+          if (ec.message.hasError() || !changed?.updateSuccessful) fail('Password could not be changed. Choose a password you have not used recently.')
           target=ec.user.userId
           break
         }

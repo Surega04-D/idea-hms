@@ -2,7 +2,7 @@
 
 ## Implemented in version 0.2.0
 
-- Native Moqui account authentication and password hashing; passwords require 14 characters, a digit and a symbol.
+- Native Moqui account authentication and password hashing; SaaS administrator and clinic Owner passwords require 14 characters, a digit and a symbol. Doctor and Reception/Cashier passwords have no strength rule; the clinic Owner chooses them.
 - Five failed sign-ins trigger a 15-minute framework lockout; nginx also rate-limits login requests.
 - Session ID rotation at sign-in, HttpOnly/SameSite=Strict cookies and session-token CSRF checks for mutations.
 - SaaS administrator, clinic Owner, Doctor and Reception/Cashier roles enforced server-side; active membership and tenant status rechecked on requests.

@@ -960,7 +960,7 @@ function staffForm() {
       ],
       "DOCTOR",
       "required",
-    )}${field("Initial password", "password", "", "password", 'required minlength="14" maxlength="200" autocomplete="new-password"')}<div class="info-box">Use a unique password of at least 14 characters including a number and a symbol. Give credentials to staff privately. Doctors can view and record care; reception handles appointments and payments.</div></div>`,
+    )}${field("Initial password", "password", "", "password", 'required maxlength="200" autocomplete="new-password"')}<div class="info-box">Give credentials to staff privately. Doctors can view and record care; reception handles appointments and payments.</div></div>`,
     "Create staff account",
     "staff.create",
   );
@@ -1232,7 +1232,7 @@ document.addEventListener("click", async (event) => {
         simpleAction(
           "Change password",
           "Choose a unique password for your clinic account.",
-          `<div class="form-stack">${field("Current password", "oldPassword", "", "password", 'required autocomplete="current-password"')}${field("New password", "newPassword", "", "password", 'required minlength="14" maxlength="200" autocomplete="new-password"')}${field("Confirm new password", "confirmPassword", "", "password", 'required minlength="14" maxlength="200" autocomplete="new-password"')}<div class="info-box">Use at least 14 characters including a number and a symbol. Keep the new password private.</div></div>`,
+          `<div class="form-stack">${field("Current password", "oldPassword", "", "password", 'required autocomplete="current-password"')}${field("New password", "newPassword", "", "password", `required ${owner() ? 'minlength="14" ' : ""}maxlength="200" autocomplete="new-password"`)}${field("Confirm new password", "confirmPassword", "", "password", 'required maxlength="200" autocomplete="new-password"')}<div class="info-box">${owner() ? "Use at least 14 characters including a number and a symbol. " : ""}Keep the new password private.</div></div>`,
           "Update password",
           "password.change",
         );

@@ -535,7 +535,17 @@ test("patient → appointment → clinical history → credit bill → receipt, 
       sex: "Female",
     }),
   );
-  const newPassword = crypto.randomBytes(21).toString("base64") + "!9a";
+  // Staff passwords have no strength rule; clinic owners keep the 14-character rule.
+  expect(
+    no(
+      await administrator.action("password.change", {
+        oldPassword: password,
+        newPassword: "short1!",
+        confirmPassword: "short1!",
+      }),
+    ).error,
+  ).toContain("14 characters");
+  const newPassword = "pw";
   ok(
     await doctor.action("password.change", {
       oldPassword: password,

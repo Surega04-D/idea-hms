@@ -98,7 +98,7 @@
         tenant.status=payload.status; tenant.statusReason=payload.status == 'Suspended' ? reason : null; tenant.update(); target=tenant.tenantId
       } else if (action == 'password.change') {
         String old=(payload.oldPassword ?: '').toString(); String next=(payload.newPassword ?: '').toString()
-        if (next.length()<14 || next.length()>200 || next!=payload.confirmPassword) fail('Enter a new password of at least 14 characters with matching confirmation.')
+        if (next.length()<14 || next.length()>200 || !(next =~ /[0-9]/) || !(next =~ /[^a-zA-Z0-9]/) || next!=payload.confirmPassword) fail('Enter a new password of at least 14 characters, including a number and a symbol, with matching confirmation.')
         if (!ec.user.loginUser(ec.user.username,old)) fail('The current password is incorrect.')
         def changed=ec.service.sync().name('org.moqui.impl.UserServices.update#Password').disableAuthz().parameters([userId:ec.user.userId,oldPassword:old,newPassword:next,newPasswordVerify:next]).call()
         if (ec.message.hasError() || !changed?.updateSuccessful) fail('Password could not be changed. Include a digit and a symbol.')
