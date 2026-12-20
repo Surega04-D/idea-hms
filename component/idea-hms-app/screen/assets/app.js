@@ -242,6 +242,11 @@ async function api(path, body) {
   busy++;
   $("#page-progress").classList.add("busy");
   try {
+    // Failed logins, sign-out and expired cookies can invalidate the form's token.
+    // Obtain the current token before public authentication POSTs.
+    if (body && (path === "login" || path === "signup")) {
+      await api("session");
+    }
     const response = await fetch(`/${path}`, {
       credentials: "same-origin",
       headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },

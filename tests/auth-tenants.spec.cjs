@@ -2,6 +2,7 @@ const { test, expect, request } = require("@playwright/test");
 const { execFileSync } = require("node:child_process");
 const fs = require("node:fs");
 const crypto = require("node:crypto");
+const { submitSignIn } = require("./support/sign-in.cjs");
 const baseURL = process.env.IDEA_TEST_URL || "http://localhost:4180";
 const environment = Object.fromEntries(
   fs
@@ -100,6 +101,59 @@ test.afterAll(async () => {
       `DELETE FROM audit_event WHERE target_id IN (SELECT tenant_id FROM tenant WHERE organization_party_id=${q(fixture.org)}); DELETE FROM tenant WHERE organization_party_id=${q(fixture.org)}; DELETE FROM clinic WHERE organization_party_id=${q(fixture.org)}; DELETE FROM user_login_history WHERE user_id=${q(fixture.user)}; DELETE FROM user_password_history WHERE user_id=${q(fixture.user)}; DELETE FROM user_account WHERE user_id=${q(fixture.user)};`,
     );
   }
+});
+test("renews session tokens for signup, failed sign-in and sign-out", async ({ page, context }) => {
+  const code = prefix + "-session";
+  const email = code + "@example.com";
+  await page.goto("/");
+  await page.getByRole("link", { name: "Create account", exact: true }).click();
+  await page.getByLabel("Clinic name", { exact: true }).fill("QA session recovery clinic");
+  await page.getByLabel("Workspace ID", { exact: true }).fill(code);
+  await page.getByLabel("Clinic phone", { exact: true }).fill("0000000000");
+  await page.getByRole("button", { name: "Continue", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Create your owner account" })).toBeVisible();
+  await page.getByLabel("Your full name", { exact: true }).fill("QA session recovery owner");
+  await page.getByLabel("Owner email", { exact: true }).fill(email);
+  await page.getByLabel("Create password", { exact: true }).fill(password);
+  await page.getByLabel("Confirm password", { exact: true }).fill(password);
+
+  // The form stays open while its server session expires.
+  await context.clearCookies();
+  const signupReply = page.waitForResponse(response =>
+    new URL(response.url()).pathname === "/signup" && response.request().method() === "POST"
+  );
+  await page.getByRole("button", { name: "Create clinic account", exact: true }).click();
+  const response = await signupReply;
+  if (response.ok() && (await response.json()).ok) captureFixture(code);
+  expect(response.status()).toBe(200);
+  await expect(page.getByRole("heading", { name: "Your clinic is ready" })).toBeVisible();
+  await page.getByRole("link", { name: "Sign in to your clinic" }).click();
+
+  // Moqui also renews the session token when a password is rejected.
+  await page.getByLabel("Password", { exact: true }).fill(password + "wrong");
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(page.locator("#auth-error")).toContainText("Sign-in failed.");
+  await page.getByLabel("Password", { exact: true }).fill(password);
+  await submitSignIn(page);
+  await expect(page.getByRole("heading", { name: "Overview", exact: true })).toBeVisible();
+  await expect(page.locator(".clinic-switcher")).toContainText("QA session recovery clinic");
+
+  await page.getByRole("button", { name: "Sign out", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Welcome back" })).toBeVisible();
+  await context.clearCookies();
+  await page.getByLabel("Username", { exact: true }).fill(email);
+  await page.getByLabel("Password", { exact: true }).fill(password);
+  await submitSignIn(page);
+  await expect(page.getByRole("heading", { name: "Overview", exact: true })).toBeVisible();
+  const state = await (await context.request.get("/state")).json();
+  expect(state.mode).toBe("clinic");
+  expect(state.user.role).toBe("OWNER");
+  // Renewing tokens must not permit a POST with an invalid token.
+  const invalid = await context.request.post("/signup", {
+    data: { payload: {}, requestKey: crypto.randomUUID() },
+    headers: { "X-CSRF-Token": "expired-token" },
+  });
+  expect(invalid.status()).toBe(401);
 });
 test("tenant self-registration, isolation, SaaS access controls and persistent sidebar", async ({
   page,
