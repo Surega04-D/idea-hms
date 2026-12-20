@@ -16,7 +16,7 @@
   <webapp-list><webapp name="webroot" http-port="8080" https-enabled="false" require-session-token="true" allow-origins="">
     <root-screen host=".*" location="component://idea-hms-app/screen/Idea.xml"/>
   </webapp></webapp-list>
-  <user-facade><password min-length="14" min-digits="1" min-others="1"/><login max-failures="5" disable-minutes="15" history-store="true" history-incorrect-password="false"/></user-facade>
+  <user-facade><password min-length="1" min-digits="0" min-others="0"/><login max-failures="5" disable-minutes="15" history-store="true" history-incorrect-password="false"/></user-facade>
   <entity-facade crypt-pass="${IDEA_ENCRYPTION_KEY}" query-stats="false">
     <datasource group-name="transactional" database-conf-name="postgres" schema-name="public" startup-add-missing="true" runtime-add-missing="false">
       <inline-jdbc pool-maxsize="12"><xa-properties serverName="db" portNumber="5432" databaseName="idea_hms" user="idea_hms" password="${IDEA_DB_PASSWORD}"/></inline-jdbc>
