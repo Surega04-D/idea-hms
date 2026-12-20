@@ -188,32 +188,30 @@ test("tenant self-registration, isolation, SaaS access controls and persistent s
   const expandedX = await page
     .locator(".app-shell")
     .evaluate((el) => el.getBoundingClientRect().x);
-  await page
-    .getByRole("button", { name: "Collapse sidebar", exact: true })
-    .click();
+  await page.getByRole("button", { name: "Hide menu", exact: true }).click();
   await expect(
-    page.getByRole("button", { name: "Expand sidebar", exact: true }),
+    page.getByRole("button", { name: "Show menu", exact: true }),
   ).toHaveAttribute("aria-expanded", "false");
   await expect
     .poll(() =>
       page.locator(".app-shell").evaluate((el) => el.getBoundingClientRect().x),
     )
     .toBeLessThan(expandedX - 100);
+  await page.getByRole("button", { name: "Show menu", exact: true }).click();
   await page.getByRole("link", { name: "Patients", exact: true }).click();
   await expect(
     page.getByRole("heading", { name: "Patients", exact: true }),
   ).toBeVisible();
+  await page.getByRole("button", { name: "Hide menu", exact: true }).click();
   await page.reload();
   await expect(
-    page.getByRole("button", { name: "Expand sidebar", exact: true }),
+    page.getByRole("button", { name: "Show menu", exact: true }),
   ).toBeVisible();
   await page.screenshot({
     path: "output/qa/collapsed-sidebar-v02.png",
     fullPage: true,
   });
-  await page
-    .getByRole("button", { name: "Expand sidebar", exact: true })
-    .click();
+  await page.getByRole("button", { name: "Show menu", exact: true }).click();
   await expect
     .poll(() =>
       page.locator(".app-shell").evaluate((el) => el.getBoundingClientRect().x),

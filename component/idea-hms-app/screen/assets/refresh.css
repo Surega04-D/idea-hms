@@ -742,48 +742,22 @@ idea-auth-field {
   }
 }
 @media (min-width: 761px) {
-  .sidebar-collapsed {
-    --sidebar-width: 76px;
+  .navigation-hidden {
+    --sidebar-width: 0px;
   }
-  .sidebar-collapsed .sidebar {
-    padding-left: 10px;
-    padding-right: 10px;
+  .sidebar {
+    transition:
+      transform 160ms ease,
+      visibility 160ms;
   }
-  .sidebar-collapsed .brand {
-    padding: 2px 0 20px;
-    text-align: center;
+  .navigation-hidden .sidebar {
+    width: 238px;
+    transform: translateX(-100%);
+    visibility: hidden;
+    pointer-events: none;
   }
-  .sidebar-collapsed .wordmark {
-    gap: 0;
-  }
-  .sidebar-collapsed .brand-name,
-  .sidebar-collapsed .powered,
-  .sidebar-collapsed .nav-label,
-  .sidebar-collapsed .nav-heading,
-  .sidebar-collapsed .nav-link .count,
-  .sidebar-collapsed .sidebar-footnote,
-  .sidebar-collapsed .account-copy,
-  .sidebar-collapsed .platform-return {
-    display: none;
-  }
-  .sidebar-collapsed .nav-link {
-    justify-content: center;
-    padding: 13px 0;
-    margin: 5px 0;
-  }
-  .sidebar-collapsed .user-menu {
-    padding: 7px 0;
-    flex-direction: column;
-    gap: 7px;
-    border-color: transparent;
-    background: transparent;
-  }
-  .sidebar-collapsed .account-menu {
-    flex: 0;
-    justify-content: center;
-  }
-  .sidebar-collapsed .user-menu .btn {
-    margin: 0;
+  .app-shell {
+    transition: margin-left 160ms ease;
   }
 }
 @media (max-width: 1050px) {

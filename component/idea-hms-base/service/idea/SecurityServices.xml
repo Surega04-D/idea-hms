@@ -3,7 +3,7 @@
     <in-parameters><parameter name="role"/><parameter name="permissionsJson"/></in-parameters>
     <out-parameters><parameter name="permissions" type="List"/><parameter name="catalog" type="List"/></out-parameters>
     <actions><script><![CDATA[
-      catalog=['overview.view','patients.view','patients.manage','appointments.view','appointments.manage','clinical.view','clinical.manage','billing.view','billing.manage']
+      catalog=['overview.view','patients.view','patients.manage','appointments.view','appointments.manage','clinical.view','clinical.manage','billing.view','billing.manage','treatments.view','treatments.manage','medicines.view','medicines.manage']
       if (role == 'OWNER') { permissions=catalog+['settings.manage']; return }
       def defaults=[DOCTOR:['overview.view','patients.view','appointments.view','clinical.view','clinical.manage'],RECEPTION:['overview.view','patients.view','patients.manage','appointments.view','appointments.manage','billing.view','billing.manage']]
       if (!permissionsJson) { permissions=defaults[role] ?: []; return }
@@ -12,7 +12,7 @@
       // Malformed stored grants fail closed. Only absent grants use the legacy role defaults.
       if (!(selected instanceof List) || selected.any { !(it instanceof String) || !(it in catalog) }) { permissions=[]; return }
       permissions=new ArrayList(selected.unique())
-      ['patients','appointments','clinical','billing'].each { module ->
+      ['patients','appointments','clinical','billing','treatments','medicines'].each { module ->
         if (permissions.contains(module+'.manage') && !permissions.contains(module+'.view')) permissions.add(module+'.view')
       }
       if (permissions.any { it.startsWith('appointments.') || it.startsWith('clinical.') || it.startsWith('billing.') }) {

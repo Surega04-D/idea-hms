@@ -1718,3 +1718,468 @@ idea-loader svg {
     padding: 8px;
   }
 }
+
+/* Treatment and medicine catalogues and fixed rates in the billing drawer. */
+.catalogue-card {
+  grid-column: 1 / -1;
+}
+.catalogue-card .table-footer {
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.catalogue-card .table-footer > span:first-child {
+  white-space: nowrap;
+}
+.catalogue-card .card-head > div {
+  min-width: 0;
+}
+.catalogue-card td:first-child {
+  min-width: 180px;
+  max-width: 460px;
+  overflow-wrap: anywhere;
+}
+.bill-line .bill-service {
+  grid-column: 1 / -1;
+  display: grid;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.bill-service select {
+  width: 100%;
+  min-width: 0;
+}
+.bill-line input[readonly] {
+  background: #f3f7fa;
+  color: #40596b;
+}
+@media (max-width: 500px) {
+  .catalogue-card .card-head {
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+  .bill-line .bill-service {
+    grid-column: 1 / -1;
+  }
+}
+.bill-line {
+  grid-template-columns: minmax(110px, 1fr) 65px 80px 100px 32px;
+}
+@media (max-width: 760px) {
+  .bill-line {
+    grid-template-columns: minmax(70px, 1fr) 42px 56px 70px 24px;
+  }
+}
+
+/* Patient account workspaces under Billing. */
+.sidebar nav {
+  min-height: 0;
+  overflow-y: auto;
+}
+.nav-chevron {
+  margin-left: auto;
+}
+.billing-subnav {
+  margin: 0 0 8px 18px;
+  padding-left: 10px;
+  border-left: 1px solid var(--line);
+}
+.billing-subnav .nav-link {
+  padding: 8px 12px;
+  font-size: 12px;
+}
+.sidebar-collapsed .billing-subnav {
+  margin-left: 0;
+  padding-left: 0;
+  border-left: 0;
+}
+.account-treatments {
+  min-width: 170px;
+  max-width: 280px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.account-credit {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 24px;
+  margin-bottom: 24px;
+}
+.billing-accounts .table-footer,
+.account-summary + .info-box + .tabs + .card .table-footer {
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.charge-picker {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 18px;
+}
+.charge-picker > label {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.charge-picker input {
+  width: 18px;
+  height: 18px;
+  flex: 0 0 18px;
+}
+.charge-picker > label > span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.charge-picker small {
+  display: block;
+  color: var(--muted);
+  margin-top: 4px;
+}
+@media (max-width: 600px) {
+  .billing-accounts .toolbar {
+    flex-wrap: wrap;
+    align-items: stretch;
+  }
+  .billing-accounts .search-input {
+    min-width: 0;
+    flex: 1 1 100%;
+  }
+}
+
+/* Shared workspace type scale: the same roles across every clinic module. */
+:root {
+  --font-ui: "IBM Plex Sans", "Segoe UI", sans-serif;
+  --type-caption: 0.857143rem;
+  --type-dense: 0.928571rem;
+  --type-body: 1rem;
+  --type-section: 1.142857rem;
+  --type-dialog: 1.285714rem;
+  --type-page: 1.714286rem;
+  --type-metric: 2rem;
+}
+body:not(.auth-page) :is(.app-shell, .sidebar, .drawer) {
+  font-family: var(--font-ui);
+  font-size: var(--type-body);
+  line-height: 1.5;
+}
+body:not(.auth-page) .app-shell h1 {
+  font-size: var(--type-page);
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: -0.3px;
+  overflow-wrap: anywhere;
+}
+body:not(.auth-page) .card-head h2 {
+  font-size: var(--type-section);
+  font-weight: 600;
+  line-height: 1.4;
+}
+body:not(.auth-page) .drawer-head h2 {
+  font-size: var(--type-dialog);
+  font-weight: 600;
+  line-height: 1.4;
+}
+body:not(.auth-page)
+  :is(.page-head p, .info-box, label, .tab, .bill-line.header) {
+  font-size: var(--type-dense);
+  line-height: 1.5;
+}
+body:not(.auth-page) :is(input, select, textarea, .btn) {
+  font-family: var(--font-ui);
+  font-size: var(--type-body);
+  line-height: 1.5;
+}
+body:not(.auth-page) :is(.btn.small, .billing-subnav .nav-link) {
+  font-size: var(--type-dense);
+}
+body:not(.auth-page) .nav-link {
+  line-height: 1.5;
+}
+body:not(.auth-page) table {
+  font-family: var(--font-ui);
+  font-size: var(--type-dense);
+  line-height: 1.5;
+}
+body:not(.auth-page)
+  :is(
+    th,
+    .patient-cell small,
+    .table-footer,
+    .breadcrumb,
+    .stat .hint,
+    .drawer-head p,
+    .field-help,
+    .charge-picker small
+  ) {
+  font-size: var(--type-caption);
+  line-height: 1.5;
+}
+body:not(.auth-page) :is(.patient-cell strong, table strong) {
+  font-size: var(--type-dense);
+  font-weight: 600;
+}
+body:not(.auth-page) .stat .stat-top {
+  font-size: var(--type-dense);
+}
+body:not(.auth-page) .stat .value {
+  font-size: var(--type-metric);
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: -0.5px;
+}
+body:not(.auth-page)
+  :is(
+    .mono,
+    .stat .value,
+    .account-credit strong,
+    .charge-picker > label > strong
+  ) {
+  font-variant-numeric: tabular-nums;
+}
+body:not(.auth-page) .pill {
+  font-size: var(--type-caption);
+  font-weight: 500;
+  line-height: 1.5;
+}
+body:not(.auth-page) .table-footer {
+  flex-wrap: wrap;
+  gap: 10px 20px;
+}
+@media (max-width: 760px) {
+  body:not(.auth-page) .stat .value {
+    font-size: var(--type-page);
+  }
+  body:not(.auth-page) .card-head {
+    flex-wrap: wrap;
+  }
+}
+.bill-field {
+  min-width: 0;
+}
+.bill-field > span {
+  display: none;
+}
+@media (max-width: 600px) {
+  .bill-line.header {
+    display: none;
+  }
+  .bill-line.item {
+    grid-template-columns: repeat(3, minmax(0, 1fr)) 32px;
+    align-items: end;
+  }
+  .bill-field.bill-description {
+    grid-column: 1 / -1;
+  }
+  .bill-field > span {
+    display: block;
+  }
+}
+@media (max-width: 380px) {
+  .stats {
+    grid-template-columns: 1fr;
+  }
+}
+
+body:not(.auth-page) :is(.app-shell, .drawer) :is(strong, b) {
+  font-weight: 600;
+}
+.billing-accounts :is(th, td) {
+  padding-inline: 12px;
+}
+.billing-accounts td:first-child {
+  min-width: 180px;
+  max-width: 240px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+@media (min-width: 601px) {
+  .billing-accounts .toolbar {
+    align-items: flex-end;
+  }
+}
+
+/* One full-page billing task, with the payment beside the items. */
+.navigation-menu {
+  flex-shrink: 0;
+  gap: 8px;
+  padding-inline: 12px;
+  color: var(--ink);
+}
+.bill-compose {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 310px;
+  align-items: start;
+  gap: 22px;
+}
+.bill-compose > .full {
+  grid-column: 1 / -1;
+}
+.bill-compose-main {
+  display: grid;
+  gap: 20px;
+  min-width: 0;
+}
+.bill-compose-summary {
+  position: sticky;
+  top: 20px;
+  min-width: 0;
+}
+.checkout-totals {
+  margin: 0;
+  border-top: 1px solid var(--line);
+  padding-top: 16px;
+  display: grid;
+  gap: 12px;
+}
+.checkout-totals > div {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+}
+.checkout-totals dt {
+  color: var(--muted);
+  font-size: var(--type-dense);
+}
+.checkout-totals dd {
+  margin: 0;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.checkout-totals .checkout-due {
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+}
+.checkout-due dd {
+  font-size: var(--type-section);
+  color: var(--brand-strong);
+}
+.advance-option {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.advance-option input {
+  width: 18px;
+  min-height: 18px;
+  height: 18px;
+  flex: 0 0 18px;
+}
+.bill-compose-footer {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  position: sticky;
+  bottom: 12px;
+  z-index: 5;
+  border: 1px solid var(--line);
+  background: #fff;
+  border-radius: var(--radius);
+  padding: 16px 20px;
+  box-shadow: 0 4px 18px #142b3f0a;
+}
+.bill-compose .bill-line.item + .bill-line.item {
+  border-top: 1px solid var(--line);
+  padding-top: 16px;
+  margin-top: 16px;
+}
+.invoice-detail-page {
+  max-width: 1100px;
+  margin-inline: auto;
+}
+@media (max-width: 1150px) {
+  .bill-compose {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .bill-compose-summary {
+    position: static;
+  }
+  .bill-compose-footer {
+    align-items: flex-start;
+    flex-wrap: wrap;
+  }
+}
+@media (max-width: 1050px) {
+  .navigation-menu span {
+    display: none;
+  }
+}
+@media (max-width: 600px) {
+  .bill-compose-footer {
+    position: static;
+  }
+  .bill-compose-footer > .row {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    width: 100%;
+  }
+  .bill-compose-footer .btn.primary {
+    grid-column: 1 / -1;
+    order: -1;
+  }
+}
+@media print {
+  .content:has(.invoice-detail-page) {
+    display: block !important;
+    padding: 0;
+  }
+  .invoice-detail-page .page-head {
+    display: none !important;
+  }
+  .invoice-detail-page .bill-preview {
+    padding: 0;
+  }
+}
+#bill-error:empty {
+  display: none;
+}
+.bill-compose .bill-line.header {
+  display: none;
+}
+.bill-compose .bill-field > span {
+  display: block;
+}
+.payment-editor,
+.payment-list {
+  display: grid;
+  gap: 16px;
+}
+.payment-entry {
+  display: grid;
+  gap: 14px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  min-width: 0;
+}
+.payment-entry .btn {
+  justify-self: end;
+}
+.invoice-items {
+  margin-top: 5px;
+  max-width: 300px;
+  min-width: 160px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+#drawer-form .payment-entry {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+#drawer-form .payment-entry label:nth-child(3),
+#drawer-form .payment-entry > .btn {
+  grid-column: 1 / -1;
+}
+@media (max-width: 600px) {
+  #drawer-form .payment-entry {
+    grid-template-columns: 1fr;
+  }
+}
+
+.billing-subnav[hidden] {
+  display: none;
+}
