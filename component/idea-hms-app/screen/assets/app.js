@@ -1,5 +1,6 @@
 // idea HMS: a small Moqui-backed clinic workspace. All records come from the server.
-import "./loading.js";
+import "./loading.js?v=0.2.0-r1";
+import { createAuthViews } from "./auth-ui.js?v=0.2.0-r1";
 const $ = (s, root = document) => root.querySelector(s);
 const $$ = (s, root = document) => [...root.querySelectorAll(s)];
 const esc = (v = "") =>
@@ -52,7 +53,7 @@ const icon = (name, size = 17) =>
 const diamond = (cls = "") =>
   `<img class="diamond ${cls}" src="/assets/diamond.svg" alt="" width="31" height="31">`;
 const brand = () =>
-  `<div class="wordmark">${diamond()}<span>idea<em>HMS</em></span></div>`;
+  `<div class="wordmark"><idea-diamond aria-hidden="true"></idea-diamond><span class="brand-name">idea<span class="brand-product">HMS</span></span></div>`;
 const initials = (name) =>
   String(name || "?")
     .split(" ")
@@ -108,12 +109,13 @@ const age = (birth) => {
 };
 const roleLabel = (role) =>
   ({
+    PLATFORM_ADMIN: "SaaS administrator",
     OWNER: "Owner / Administrator",
     RECEPTION: "Reception / Cashier",
     DOCTOR: "Doctor",
   })[role] || role;
 const pill = (text) =>
-  `<span class="pill ${["Completed", "Paid", "Checked in"].includes(text) ? "green" : ["Booked", "Issued", "In consultation"].includes(text) ? "blue" : ["Part-paid", "Unpaid", "In progress", "Draft"].includes(text) ? "amber" : ["Cancelled", "No show"].includes(text) ? "red" : ""}"><span class="dot"></span>${esc(text)}</span>`;
+  `<span class="pill ${["Completed", "Paid", "Checked in", "Active"].includes(text) ? "green" : ["Booked", "Issued", "In consultation"].includes(text) ? "blue" : ["Part-paid", "Unpaid", "In progress", "Draft"].includes(text) ? "amber" : ["Cancelled", "No show", "Suspended"].includes(text) ? "red" : ""}"><span class="dot"></span>${esc(text)}</span>`;
 const button = (label, action, id = "", variant = "", ico = "") =>
   `<button type="button" class="btn ${variant}" data-action="${esc(action)}" data-id="${esc(id)}">${ico ? icon(ico) : ""}${esc(label)}</button>`;
 const heading = (title, subtitle, actions = "") =>
@@ -192,9 +194,13 @@ async function api(path, body) {
       );
     }
     if (!response.ok || !result.ok) {
-      if (response.status === 401 && path !== "login") {
+      if (
+        (response.status === 401 ||
+          (response.status === 403 && path === "state")) &&
+        path !== "login"
+      ) {
         state = null;
-        renderLogin();
+        renderLogin(result.error);
       }
       throw new Error(result.error || "This action could not be completed.");
     }
@@ -226,17 +232,119 @@ function go(path) {
   if (location.hash === `#/${path}`) render();
   else location.hash = `/${path}`;
 }
-function layout(body, active) {
-  const links = [
-    ["overview", "Overview", "overview"],
-    ["patients", "Patients", "patients"],
-    ["appointments", "Appointments", "calendar"],
-    ...(canClinical() ? [["history", "Clinical history", "history"]] : []),
-    ...(canBilling() ? [["billing", "Billing & dues", "billing"]] : []),
-  ];
-  $("#app").innerHTML =
-    `<aside class="sidebar"><a class="brand" href="#/overview" aria-label="idea HMS overview">${brand()}<p class="powered">BY IDEASTONE TECHNOLOGIES</p></a><div class="nav-heading">Clinic workspace</div><nav aria-label="Main navigation">${links.map(([id, label, ico]) => `<a class="nav-link ${id === active ? "active" : ""}" href="#/${id}" ${id === active ? 'aria-current="page"' : ""}>${icon(ico)}${label}${id === "appointments" ? `<span class="count">${state.appointments.filter((a) => localDate(toDate(a.startsAt)) === localDate() && !["Cancelled", "No show", "Completed"].includes(a.status)).length}</span>` : ""}</a>`).join("")}</nav><div class="sidebar-bottom">${owner() ? `<div class="nav-heading">Administration</div><a href="#/settings" class="nav-link ${active === "settings" ? "active" : ""}">${icon("settings")}Clinic settings</a>` : ""}<div class="sidebar-footnote">A simpler day at your clinic.<br><span class="small">idea HMS · v0.1.0</span></div><div class="user-menu">${avatar(state.user.name, "tiny")}<div><button class="account-name" data-action="change-password" aria-label="Change password"><strong>${esc(state.user.name)}</strong><small>${esc(roleLabel(state.user.role))}</small></button></div><button class="btn ghost icon" data-action="logout" aria-label="Sign out" title="Sign out">${icon("logout", 15)}</button></div></div></aside><main class="app-shell"><header class="topbar"><button class="btn ghost icon mobile-menu" data-action="menu" aria-label="Toggle navigation">${icon("menu")}</button><span class="muted no-print">${icon("panel", 17)}</span><span class="top-divider"></span><a class="clinic-switcher" href="#/overview">${icon("clinic", 18)}${esc(state.clinic.name)}${icon("down", 13)}</a><button class="global-search" data-action="search" aria-label="Search patients">${icon("search", 15)}<span>Search patients…</span><kbd>Ctrl K</kbd></button><span class="today">${new Date().toLocaleDateString("en-IN", { timeZone: CLINIC_TZ, day: "numeric", month: "short", year: "numeric" })}</span>${avatar(state.user.name, "tiny")}</header><div class="content">${body}</div></main>`;
+const authViews = createAuthViews({
+  api,
+  brand,
+  icon,
+  field,
+  escape: esc,
+  onSignedIn: async () => {
+    await refresh();
+    go(state.mode === "platform" ? "platform" : "overview");
+  },
+});
+const mobileSidebar = matchMedia("(max-width: 760px)");
+let mobileNavOpen = false;
+let sidebarCollapsed = false;
+try {
+  sidebarCollapsed = localStorage.getItem("idea.sidebarCollapsed") === "1";
+} catch {}
+function applySidebarState() {
+  const mobile = mobileSidebar.matches;
+  document.documentElement.classList.toggle(
+    "sidebar-collapsed",
+    Boolean(state) && !mobile && sidebarCollapsed,
+  );
+  document.body.classList.toggle(
+    "mobile-navigation-open",
+    Boolean(state) && mobile && mobileNavOpen,
+  );
+  const sidebar = $(".sidebar");
+  if (!sidebar) return;
+  sidebar.classList.toggle("open", mobile && mobileNavOpen);
+  sidebar.inert = mobile && !mobileNavOpen;
+  sidebar.setAttribute("aria-hidden", String(mobile && !mobileNavOpen));
+  $(".sidebar-scrim")?.classList.toggle("active", mobile && mobileNavOpen);
+  $$('[data-action="sidebar-toggle"]').forEach((button) => {
+    button.setAttribute(
+      "aria-expanded",
+      String(mobile ? mobileNavOpen : !sidebarCollapsed),
+    );
+    if (button.classList.contains("desktop-menu")) {
+      const label = sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar";
+      button.setAttribute("aria-label", label);
+      button.title = label;
+    }
+  });
 }
+function closeNavigation() {
+  mobileNavOpen = false;
+  applySidebarState();
+}
+mobileSidebar.addEventListener("change", () => {
+  mobileNavOpen = false;
+  applySidebarState();
+});
+function layout(body, active) {
+  document.body.classList.remove("auth-page");
+  const platform = state.mode === "platform";
+  const home = platform ? "platform" : "overview";
+  const links = platform
+    ? [
+        ["platform", "Overview", "overview"],
+        ["tenants", "Clinics", "clinic"],
+      ]
+    : [
+        ["overview", "Overview", "overview"],
+        ["patients", "Patients", "patients"],
+        ["appointments", "Appointments", "calendar"],
+        ...(canClinical() ? [["history", "Clinical history", "history"]] : []),
+        ...(canBilling() ? [["billing", "Billing & dues", "billing"]] : []),
+      ];
+  document.title = `${platform ? "SaaS admin" : state.clinic.name} · idea HMS`;
+  $("#app").innerHTML =
+    `<button class="sidebar-scrim" data-action="close-navigation" tabindex="-1" aria-label="Close navigation"></button>
+    <aside class="sidebar" id="clinic-sidebar" aria-label="Workspace navigation">
+      <a class="brand" href="#/${home}" aria-label="idea HMS overview">${brand()}<p class="powered">IDEASTONE TECHNOLOGIES</p></a>
+      <button class="btn ghost icon sidebar-close" data-action="close-navigation" aria-label="Close navigation">${icon("close", 17)}</button>
+      <div class="nav-heading">${platform ? "SaaS administration" : "Clinic workspace"}</div>
+      <nav aria-label="Main navigation">${links.map(([id, label, ico]) => `<a class="nav-link ${id === active ? "active" : ""}" href="#/${id}" title="${label}" aria-label="${label}" ${id === active ? 'aria-current="page"' : ""}>${icon(ico)}<span class="nav-label">${label}</span>${id === "appointments" ? `<span class="count">${state.appointments.filter((a) => localDate(toDate(a.startsAt)) === localDate() && !["Cancelled", "No show", "Completed"].includes(a.status)).length}</span>` : ""}</a>`).join("")}</nav>
+      <div class="sidebar-bottom">${!platform && owner() ? `<div class="nav-heading">Administration</div><a href="#/settings" class="nav-link ${active === "settings" ? "active" : ""}" title="Clinic settings" aria-label="Clinic settings">${icon("settings")}<span class="nav-label">Clinic settings</span></a>` : ""}
+      ${state.user.isPlatformAdmin ? button(platform ? "Internal workspace" : "SaaS admin", "workspace-switch", platform ? "clinic" : "platform", "small ghost platform-return", platform ? "clinic" : "overview") : ""}
+      <div class="sidebar-footnote">A simpler day at your clinic.<br><span class="small">idea HMS · v0.2.0</span></div>
+      <div class="user-menu"><button class="account-menu" data-action="change-password" aria-label="Change password" title="${esc(state.user.name)} · Change password">${avatar(state.user.name, "tiny")}<span class="account-copy"><strong>${esc(state.user.name)}</strong><small>${esc(roleLabel(state.user.role))}</small></span></button><button class="btn ghost icon" data-action="logout" aria-label="Sign out" title="Sign out">${icon("logout", 15)}</button></div></div>
+    </aside>
+    <main class="app-shell"><header class="topbar">
+      <button class="btn ghost icon mobile-menu" data-action="sidebar-toggle" aria-label="Toggle navigation" aria-controls="clinic-sidebar">${icon("menu")}</button>
+      <button class="btn ghost icon desktop-menu" data-action="sidebar-toggle" aria-label="Collapse sidebar" aria-controls="clinic-sidebar">${icon("panel", 17)}</button>
+      <span class="top-divider"></span><a class="clinic-switcher" href="#/${home}">${icon(platform ? "shield" : "clinic", 18)}${esc(state.clinic.name)}${icon("down", 13)}</a>
+      ${!platform ? `<button class="global-search" data-action="search" aria-label="Search patients">${icon("search", 15)}<span>Search patients…</span><kbd>Ctrl K</kbd></button>` : '<span class="spacer"></span>'}
+      <span class="today">${day(new Date())}</span>${avatar(state.user.name, "tiny")}
+    </header><div class="content">${body}</div></main>`;
+  applySidebarState();
+}
+function platformPage(page = "platform") {
+  const tenants = state.tenants || [];
+  const totalStaff = tenants.reduce(
+    (total, t) => total + Number(t.staffCount),
+    0,
+  );
+  const table = tenants.length
+    ? `<div class="table-wrap"><table><thead><tr><th>Clinic / workspace</th><th>Owner email</th><th>Created</th><th>Staff</th><th>Status</th><th class="right">Actions</th></tr></thead><tbody>${tenants.map((t) => `<tr><td><div class="tenant-name">${esc(t.name)}</div><div class="tenant-meta">${esc(t.workspaceCode)}</div></td><td>${esc(t.ownerEmail)}</td><td>${day(t.createdAt)}</td><td>${t.staffCount}</td><td>${pill(t.status)}</td><td class="right">${button("Details", "tenant-details", t.tenantId, "small")}${t.status === "Active" ? button("Suspend", "tenant-suspend", t.tenantId, "small ghost") : button("Reactivate", "tenant-activate", t.tenantId, "small primary")}</td></tr>`).join("")}</tbody></table></div>`
+    : empty(
+        "Your first clinic starts here",
+        "Share the create-account link with a clinic owner. Their own workspace and owner account are created together.",
+        button("Get signup link", "signup-link", "", "primary", "plus"),
+        "clinic",
+      );
+  layout(
+    `${heading(page === "tenants" ? "Clinics" : "SaaS overview", "Manage tenant clinics and their workspace access.", button("Signup link", "signup-link", "", "primary", "plus"))}
+    ${page !== "tenants" ? `<div class="stats">${stat("Registered clinics", tenants.length, "Independent clinic workspaces", "clinic")}${stat("Active clinics", tenants.filter((t) => t.status === "Active").length, "Open to their own staff", "check")}${stat("Suspended clinics", tenants.filter((t) => t.status === "Suspended").length, "Workspace access paused", "shield")}${stat("Clinic staff", totalStaff, "Owners and their clinic teams", "patients")}</div><div class="platform-banner"><div><h2>One platform. Independent clinics.</h2><p>Each owner manages their staff, appointments, patient histories and billing within their own workspace.</p></div>${pill("SaaS administrator")}</div>` : ""}
+    <section class="card"><div class="card-head"><h2>Tenant clinics</h2><span class="muted small">${tenants.length} clinics</span></div>${table}<div class="table-footer"><span>Account details and access controls</span><span>Clinical records remain inside each clinic</span></div></section>`,
+    page,
+  );
+}
+
 function appointmentTable(list, compact = false) {
   if (!list.length)
     return empty(
@@ -277,7 +385,7 @@ function overview() {
   const hasDoctor = state.members.some((m) => m.role === "DOCTOR");
   layout(
     `${heading("Overview", "A clear view of your clinic, all in one place.", canBilling() ? button("Book appointment", "book", "", "primary", "plus") : "")}
-    <section class="welcome"><div><div class="eyebrow">YOUR CLINIC, CONNECTED</div><h2>${greeting}, ${esc(state.user.name.split(" ")[0])}.</h2><p>Patients, appointments, care and billing.<br>Everything you need for the day ahead.</p></div><img class="diamond-art" src="/assets/diamond.svg" alt="" width="92" height="92"></section>
+    <section class="welcome"><div><div class="eyebrow">YOUR CLINIC, CONNECTED</div><h2>${greeting}, ${esc(state.user.name.split(" ")[0])}.</h2><p>Patients, appointments, care and billing.<br>Everything you need for the day ahead.</p></div><idea-diamond class="diamond-art" aria-hidden="true"></idea-diamond></section>
     <div class="stats">${stat("Today's appointments", number(today.filter((a) => !["Cancelled", "No show"].includes(a.status)).length), `${completed} consultations completed`, "calendar")}${stat("Registered patients", number(state.patients.length), "One record, a complete care history", "patients")}${canBilling() ? stat("Payments today", money(received), "Receipts collected today", "billing") : stat("Completed visits", number(state.visits.filter((v) => v.status === "Completed").length), "Saved in patient history", "history")}${canBilling() ? stat("Outstanding dues", money(due), "Unpaid amounts on issued bills", "rupee", due > 0) : stat("In consultation", number(today.filter((a) => a.status === "In consultation").length), "Active consultations today", "heart")}</div>
     <div class="grid-main"><section class="card"><div class="card-head"><h2>Today's appointments <span class="pill">${today.length}</span></h2><a href="#/appointments" class="text-btn small">View all ${icon("chevron", 12)}</a></div>${appointmentTable(today, true)}<div class="table-footer"><span>${new Date().toLocaleDateString("en-IN", { timeZone: CLINIC_TZ, weekday: "long", day: "numeric", month: "long" })}</span><span>Clinic timezone: Asia/Kolkata</span></div></section><div class="stack side-stack"><section class="card"><div class="card-head"><h2>Quick actions</h2>${icon("plus", 15)}</div><div class="card-body">${canBilling() ? quick("Register patient", "Create a patient record", "patients", "patient-new") + quick("Book appointment", "Find a time with your doctor", "calendar", "book") + quick("Create a bill", "Bill items, payments and dues", "billing", "invoice-new") : quick("Patient history", "Find a previous consultation", "history", "open-history")}</div></section>${owner() ? `<section class="card"><div class="card-head"><h2>Get your clinic ready</h2><span class="pill blue">${[state.clinic.name !== "Your clinic", hasDoctor, state.schedules.length > 0].filter(Boolean).length}/3</span></div><div class="card-body"><a href="#/settings" class="setup-step"><span class="step-num ${state.clinic.name !== "Your clinic" ? "check" : ""}">${state.clinic.name !== "Your clinic" ? icon("check", 12) : "1"}</span><div>Set up your clinic<p>Name and contact details for bills.</p></div></a><a href="#/settings" class="setup-step"><span class="step-num ${hasDoctor ? "check" : ""}">${hasDoctor ? icon("check", 12) : "2"}</span><div>Add your team<p>A doctor and reception/cashier.</p></div></a><a href="#/settings" class="setup-step"><span class="step-num ${state.schedules.length ? "check" : ""}">${state.schedules.length ? icon("check", 12) : "3"}</span><div>Set doctor availability<p>Choose working hours and slot length.</p></div></a></div></section>` : `<div class="info-box">${icon("shield", 15)} Your clinic workspace is protected by your staff role.</div>`}</div></div>`,
     "overview",
@@ -513,7 +621,12 @@ function settingsPage() {
   );
 }
 function render() {
-  if (!state) return renderLogin();
+  if (!state) {
+    mobileNavOpen = false;
+    return route()[0] === "create-account" ? authViews.signUp() : renderLogin();
+  }
+  if (state.mode === "platform")
+    return platformPage(route()[0] === "tenants" ? "tenants" : "platform");
   const [page = "overview", id, tab] = route();
   if (page === "patients" && id) patientPage(id, tab);
   else if (page === "patients") patientsPage();
@@ -524,26 +637,8 @@ function render() {
   else overview();
 }
 function renderLogin(error = "") {
-  $("#app").innerHTML =
-    `<main class="login-shell"><section class="login-art">${brand()}<div class="brand-statement"><div class="eyebrow mb">IDEASTONE TECHNOLOGIES</div><h1>A simpler day.<br>A better way<br>to care.</h1><p>Your patients, appointments, clinical history and billing. Together in one considered workspace.</p><div class="login-feature">${icon("check", 16)} Appointments without the back and forth</div><div class="login-feature">${icon("check", 16)} A complete history of every visit</div><div class="login-feature">${icon("check", 16)} Clear bills and patient balances</div></div><img class="art-diamond" src="/assets/diamond.svg" alt="" width="360" height="360"><footer>idea HMS · Thoughtfully built for your clinic.</footer></section><section class="login-panel"><form class="login-form" id="login-form"><div class="mini-brand">${brand()}</div><h2>Welcome back</h2><p>Sign in to your clinic workspace.</p><div id="login-error">${error ? `<div class="form-error" role="alert">${esc(error)}</div>` : ""}</div><div class="form-stack">${field("Username", "username", "", "text", 'required autocomplete="username" placeholder="Your staff username" maxlength="60"')}${field("Password", "password", "", "password", 'required autocomplete="current-password" placeholder="Enter your password" maxlength="200"')}<button class="btn primary" type="submit">Sign in ${icon("arrow", 16)}</button></div><p class="login-note">${icon("shield", 13)} Authorized clinic staff only.<br>Contact your clinic owner if you need an account.</p></form></section></main>`;
-  $("#login-form").addEventListener("submit", async (event) => {
-    event.preventDefault();
-    const form = event.currentTarget;
-    const btn = $("button[type=submit]", form);
-    btn.disabled = true;
-    btn.innerHTML =
-      '<idea-loader aria-hidden="true"></idea-loader> Signing in…';
-    try {
-      const data = Object.fromEntries(new FormData(form));
-      await api("login", data);
-      await refresh();
-    } catch (e) {
-      $("#login-error").innerHTML =
-        `<div class="form-error" role="alert">${esc(e.message)}</div>`;
-      btn.disabled = false;
-      btn.innerHTML = `Sign in ${icon("arrow", 16)}`;
-    }
-  });
+  mobileNavOpen = false;
+  authViews.signIn(error);
 }
 function closeDrawer() {
   $("#overlay").innerHTML = "";
@@ -901,6 +996,8 @@ function scheduleForm(key = "") {
   );
 }
 document.addEventListener("click", async (event) => {
+  const navLink = event.target.closest(".sidebar .nav-link,.sidebar .brand");
+  if (navLink && mobileSidebar.matches) closeNavigation();
   const el = event.target.closest("[data-action]");
   if (!el) return;
   const action = el.dataset.action,
@@ -910,7 +1007,61 @@ document.addEventListener("click", async (event) => {
   try {
     switch (action) {
       case "menu":
-        $(".sidebar").classList.toggle("open");
+      case "sidebar-toggle":
+        if (mobileSidebar.matches) mobileNavOpen = !mobileNavOpen;
+        else {
+          sidebarCollapsed = !sidebarCollapsed;
+          try {
+            localStorage.setItem(
+              "idea.sidebarCollapsed",
+              sidebarCollapsed ? "1" : "0",
+            );
+          } catch {}
+        }
+        applySidebarState();
+        if (mobileNavOpen) $(".sidebar .nav-link")?.focus();
+        break;
+      case "close-navigation":
+        closeNavigation();
+        break;
+      case "workspace-switch":
+        await api("workspace", { mode: id });
+        await refresh();
+        go(state.mode === "platform" ? "platform" : "overview");
+        break;
+      case "signup-link":
+        drawer(
+          "Clinic signup link",
+          "Share this with a new clinic owner.",
+          `${field("Create account URL", "signupUrl", `${location.origin}/#/create-account`, "text", "readonly")}<div class="info-box mt">Open this link while signed out to create a separate clinic and owner account.</div>`,
+          null,
+          null,
+        );
+        break;
+      case "tenant-details": {
+        const tenant = state.tenants.find((t) => t.tenantId === id);
+        drawer(
+          tenant.name,
+          "Tenant clinic account",
+          `<dl class="detail-grid"><div class="detail"><dt>Workspace ID</dt><dd>${esc(tenant.workspaceCode)}</dd></div><div class="detail"><dt>Status</dt><dd>${pill(tenant.status)}</dd></div><div class="detail"><dt>Owner email</dt><dd>${esc(tenant.ownerEmail)}</dd></div><div class="detail"><dt>Phone</dt><dd>${esc(tenant.phone)}</dd></div><div class="detail"><dt>Created</dt><dd>${day(tenant.createdAt)}</dd></div><div class="detail"><dt>Staff accounts</dt><dd>${tenant.staffCount}</dd></div></dl>${tenant.statusReason ? `<div class="info-box mt">${esc(tenant.statusReason)}</div>` : ""}`,
+          null,
+          null,
+        );
+        break;
+      }
+      case "tenant-suspend":
+        simpleAction(
+          "Suspend clinic",
+          "This pauses access for the clinic's owner and all staff.",
+          area("Reason", "reason", "", 'required maxlength="200"'),
+          "Suspend clinic",
+          "tenant.status",
+          { tenantId: id, status: "Suspended" },
+        );
+        break;
+      case "tenant-activate":
+        await mutate("tenant.status", { tenantId: id, status: "Active" });
+        notify("Clinic reactivated.");
         break;
       case "close":
         closeDrawer();
@@ -1143,7 +1294,25 @@ document.addEventListener("keydown", (event) => {
     go("patients");
     setTimeout(() => $("#patient-search")?.focus(), 0);
   }
-  if (event.key === "Escape" && $(".drawer")) closeDrawer();
+  if (event.key === "Escape") {
+    if ($(".drawer")) closeDrawer();
+    else if (mobileNavOpen) {
+      closeNavigation();
+      $(".mobile-menu")?.focus();
+    }
+  }
+  if (event.key === "Tab" && mobileNavOpen && !$(".drawer")) {
+    const items = $$("a[href],button:not(:disabled)", $(".sidebar")).filter(
+      (item) => item.getClientRects().length,
+    );
+    if (event.shiftKey && document.activeElement === items[0]) {
+      event.preventDefault();
+      items.at(-1)?.focus();
+    } else if (!event.shiftKey && document.activeElement === items.at(-1)) {
+      event.preventDefault();
+      items[0]?.focus();
+    }
+  }
   if (event.key === "Tab" && $(".drawer")) {
     const focusable = $$(
       "button:not(:disabled),a[href],input,select,textarea",
@@ -1161,6 +1330,7 @@ document.addEventListener("keydown", (event) => {
   }
 });
 window.addEventListener("hashchange", () => {
+  mobileNavOpen = false;
   closeDrawer();
   render();
   window.scrollTo(0, 0);
@@ -1171,7 +1341,8 @@ window.addEventListener("focus", () => {
 try {
   const session = await api("session");
   if (session.signedIn) await refresh();
-  else renderLogin();
+  else if (session.reason) renderLogin(session.reason);
+  else render();
 } catch (e) {
   renderLogin(e.message);
 } finally {

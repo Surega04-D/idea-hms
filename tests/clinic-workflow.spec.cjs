@@ -47,12 +47,26 @@ function sql(statement) {
 async function client(username, pass) {
   const context = await request.newContext({ baseURL });
   const session = await (await context.get("/session")).json();
-  const response = await context.post("/login", {
+  let response = await context.post("/login", {
     data: { username, password: pass },
     headers: { "X-CSRF-Token": session.csrf },
   });
+  for (let attempt = 0; response.status() === 429 && attempt < 3; attempt++) {
+    await new Promise((resolve) => setTimeout(resolve, 11000));
+    response = await context.post("/login", {
+      data: { username, password: pass },
+      headers: { "X-CSRF-Token": session.csrf },
+    });
+  }
   const result = await response.json();
   expect(result.ok, JSON.stringify(result)).toBe(true);
+  if (username === "owner") {
+    const selected = await context.post("/workspace", {
+      data: { mode: "clinic" },
+      headers: { "X-CSRF-Token": result.csrf },
+    });
+    expect((await selected.json()).ok).toBe(true);
+  }
   return {
     context,
     csrf: result.csrf,

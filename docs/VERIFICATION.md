@@ -35,8 +35,14 @@ Restart the app after XML service/entity/config/template changes, then run `pyth
 
 ## Scope and limits
 
-This is a functional **v0.1.0 clinic application**, with an independent database and selected CARE business workflows implemented on Zenith's Moqui stack. It is not the complete CARE backend, a data migration, a clinical decision-support system or a completed public production deployment.
+This is a functional **v0.2.0 clinic application**, with an independent database and selected CARE business workflows implemented on Zenith's Moqui stack. It is not the complete CARE backend, a data migration, a clinical decision-support system or a completed public production deployment.
 
 The initial billing UI covers basic INR bills, receipts, outstanding balances and advances; no tax/insurance engine or bank/payment-gateway integration. Clinical history covers consultation text, vitals, allergies, diagnosis, treatment and follow-up; no file attachments, lab or pharmacy stock module. A consultation starts from a booked appointment.
 
 Read SECURITY.md for deployment, account recovery, encryption, backups and scaling limits. The CI workflow is supplied as a template in docs/infra/ci. GitHub rejected its activation because the publishing OAuth token lacks workflow scope. Local checks passed; no GitHub Actions run is claimed.
+
+## v0.2.0 sign-in, tenancy and navigation acceptance
+
+A separate browser/API suite verifies clinic self-registration, live workspace availability and reserved IDs, signup CSRF and replay protection, separate owners/counters, forged-role rejection, cross-tenant patient access denial, platform-only workspace switching, suspension/reactivation with existing sessions, and the SaaS metadata view. It also checks Manrope rendering, interactive/reduced-motion animation behavior, desktop sidebar collapse/persistence/navigation, logo bounds and mobile close/Escape behavior. Fixtures are created with captured generated clinic/user identifiers and removed after the run.
+
+A clean installation was also checked with 12 simultaneous first-load session requests. Initial owner/platform provisioning is serialized before database work so cold requests do not exhaust the connection pool; workspace uniqueness still uses a durable database lock. Fresh signup, owner scoping and metadata-only platform access passed afterward.

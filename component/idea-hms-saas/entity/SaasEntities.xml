@@ -1,0 +1,22 @@
+<entities>
+  <entity entity-name="PlatformAdmin" package="idea.hms">
+    <field name="userId" type="id" is-pk="true"/>
+    <field name="active" type="text-indicator" default="'Y'"/>
+  </entity>
+  <entity entity-name="Tenant" package="idea.hms">
+    <field name="tenantId" type="id" is-pk="true"/>
+    <field name="organizationPartyId" type="id"/>
+    <field name="workspaceCode" type="text-short"/>
+    <field name="ownerUserId" type="id"/>
+    <field name="ownerEmail" type="text-medium"/>
+    <field name="status" type="text-short" default="'Active'"/>
+    <field name="createdAt" type="date-time"/>
+    <field name="statusReason" type="text-medium"/>
+    <field name="signupKey" type="id-long"/>
+    <field name="signupSession" type="text-medium"/>
+    <relationship type="one" related="idea.hms.Clinic"/>
+    <index name="IDEA_TENANT_CODE" unique="true"><index-field name="workspaceCode"/></index>
+    <index name="IDEA_TENANT_ORG" unique="true"><index-field name="organizationPartyId"/></index>
+    <index name="IDEA_TENANT_SIGNUP" unique="true"><index-field name="signupKey"/></index>
+  </entity>
+</entities>

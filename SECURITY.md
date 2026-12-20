@@ -1,11 +1,13 @@
 # Security and deployment
 
-## Implemented in version 0.1.0
+## Implemented in version 0.2.0
 
 - Native Moqui account authentication and password hashing; passwords require 14 characters, a digit and a symbol.
 - Five failed sign-ins trigger a 15-minute framework lockout; nginx also rate-limits login requests.
 - Session ID rotation at sign-in, HttpOnly/SameSite=Strict cookies and session-token CSRF checks for mutations.
-- Owner, Doctor and Reception/Cashier roles enforced server-side; active membership rechecked on requests.
+- SaaS administrator, clinic Owner, Doctor and Reception/Cashier roles enforced server-side; active membership and tenant status rechecked on requests.
+- Atomic tenant signup with unique normalized workspace IDs and owner emails, scoped registration replay handling, native password validation, CSRF and signup rate limits. Public signup always grants clinic Owner, never platform access.
+- Tenant suspension gates existing sessions. Platform views project account metadata without tenant clinical or financial records.
 - Explicit clinic scope and record-ownership checks for reads and mutations, independent of client-provided IDs.
 - Reception receives no consultation note/history payload. Doctor receives no financial records.
 - Transactional scheduling and money updates; decimal arithmetic, immutable issued bill amounts, idempotent mutations, and cancellation/refund history.
@@ -36,3 +38,7 @@ Completed visits and issued bill amounts are immutable through the application, 
 Large data sets currently load through a clinic snapshot; add paginated endpoints before scaling to a large practice. A clinic-level write lock is suitable for the intended small-clinic scope, rather than high-volume hospital traffic.
 
 Report security issues privately to the repository owner. Do not place patient data, credentials, backups, runtime logs or browser traces into public issues or commits.
+
+## Tenant signup
+
+Owner email is the tenant sign-in username. The registration flow follows Zenith's workspace/owner provisioning pattern. Email verification delivery, subscription charging and tenant DNS routing are not configured by this change; configure these before making corresponding commercial or verified-email claims. See docs/TENANTS.md.

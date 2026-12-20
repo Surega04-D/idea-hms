@@ -9,7 +9,10 @@
       try {
         def access=ec.service.sync().name('idea.SecurityServices.get#Access').call().membership
         ec.web.sendJsonResponse([ok:true,signedIn:true,csrf:ec.web.sessionToken,user:[name:access.displayName,role:access.role]])
-      } catch (Exception ignored) { ec.web.sendJsonResponse([ok:true,signedIn:false,csrf:ec.web.sessionToken]) }
+      } catch (Exception ignored) {
+        String reason=ec.web.request.getAttribute('ideaPublicError')
+        ec.message.clearAll(); ec.web.sendJsonResponse([ok:true,signedIn:false,csrf:ec.web.sessionToken,reason:reason])
+      }
     ]]></script></actions><default-response type="none"/>
   </transition>
   <transition name="login" method="post" begin-transaction="false">
@@ -17,7 +20,8 @@
       ec.web.response.setHeader('Cache-Control','no-store')
       String username=(ec.web.requestParameters.username ?: '').toString().trim()
       String password=(ec.web.requestParameters.password ?: '').toString()
-      if (!username || username.length()>60 || password.length()>200 || !ec.user.loginUser(username,password)) {
+      if (username.contains('@')) username=username.toLowerCase()
+      if (!username || username.length()>200 || password.length()>200 || !ec.user.loginUser(username,password)) {
         ec.message.clearAll(); ec.web.response.setStatus(401); ec.web.sendJsonResponse(groovy.json.JsonOutput.toJson([ok:false,error:'Sign-in failed. Check your credentials or try again after the lockout period.'])); return
       }
       try {
@@ -27,7 +31,40 @@
         ec.web.sendJsonResponse([ok:true,csrf:ec.web.sessionToken])
       } catch (Exception ignored) {
         ec.user.logoutUser(); ec.message.clearAll(); ec.web.response.setStatus(403)
-        ec.web.sendJsonResponse(groovy.json.JsonOutput.toJson([ok:false,error:'Your account does not have access to this clinic.']))
+        ec.web.sendJsonResponse(groovy.json.JsonOutput.toJson([ok:false,error:ec.web.request.getAttribute('ideaPublicError') ?: 'Your account does not have access to this clinic.']))
+      }
+    ]]></script></actions><default-response type="none"/>
+  </transition>
+  <transition name="check-workspace" read-only="true" begin-transaction="false">
+    <actions><script><![CDATA[
+      ec.web.response.setHeader('Cache-Control','no-store')
+      def out=ec.service.sync().name('idea.SaasServices.check#Workspace').parameters([code:ec.web.requestParameters.code]).call()
+      ec.message.clearAll(); ec.web.sendJsonResponse(out.result)
+    ]]></script></actions><default-response type="none"/>
+  </transition>
+  <transition name="signup" method="post" begin-transaction="false">
+    <actions><script><![CDATA[
+      ec.web.response.setHeader('Cache-Control','no-store')
+      try {
+        def input=ec.web.requestParameters
+        def out=ec.service.sync().name('idea.SaasServices.register#Tenant').parameters([payload:input.payload,requestKey:input.requestKey]).call()
+        if (ec.message.hasError() || !out?.result) throw new IllegalArgumentException('Signup failed')
+        ec.message.clearAll(); ec.web.sendJsonResponse(out.result)
+      } catch (Exception ignored) {
+        String message=ec.web.request.getAttribute('ideaPublicError') ?: 'Your clinic account could not be created. Check the details and try again.'
+        ec.message.clearAll(); ec.web.response.setStatus(400); ec.web.sendJsonResponse(groovy.json.JsonOutput.toJson([ok:false,error:message]))
+      }
+    ]]></script></actions><default-response type="none"/>
+  </transition>
+  <transition name="workspace" method="post" begin-transaction="false">
+    <actions><script><![CDATA[
+      ec.web.response.setHeader('Cache-Control','no-store')
+      try {
+        def out=ec.service.sync().name('idea.SaasServices.select#Workspace').parameters([mode:ec.web.requestParameters.mode]).call()
+        if (ec.message.hasError() || !out?.result) throw new IllegalArgumentException('Workspace unavailable')
+        ec.message.clearAll(); ec.web.sendJsonResponse(out.result)
+      } catch (Exception ignored) {
+        ec.message.clearAll(); ec.web.response.setStatus(403); ec.web.sendJsonResponse(groovy.json.JsonOutput.toJson([ok:false,error:'This workspace is not available to your account.']))
       }
     ]]></script></actions><default-response type="none"/>
   </transition>
@@ -44,7 +81,7 @@
         ec.message.clearAll()
         ec.web.sendJsonResponse(out.result)
       } catch (Exception ignored) {
-        ec.message.clearAll(); ec.web.response.setStatus(403); ec.web.sendJsonResponse(groovy.json.JsonOutput.toJson([ok:false,error:'Your clinic access is unavailable. Please sign in again.']))
+        ec.message.clearAll(); ec.web.response.setStatus(403); ec.web.sendJsonResponse(groovy.json.JsonOutput.toJson([ok:false,error:ec.web.request.getAttribute('ideaPublicError') ?: 'Your clinic access is unavailable. Please sign in again.']))
       }
     ]]></script></actions><default-response type="none"/>
   </transition>

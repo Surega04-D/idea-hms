@@ -4,11 +4,16 @@
 
 | Role | Work |
 |---|---|
-| Owner | Clinic setup, staff, doctor availability, all records, bill cancellation, advance refunds |
+| SaaS administrator | Register/manage tenant access and suspend/reactivate clinics; account metadata only |
+| Clinic Owner | Clinic setup, staff, doctor availability, all records, bill cancellation, advance refunds |
 | Reception / Cashier | Patient registration, appointments, check-in, bills, receipts, dues and advances |
 | Doctor | Patient demographics, appointments, consultations and clinical history; no billing data |
 
 Reception never receives clinical visit notes from the API. Disabled staff lose clinic access even if they are already signed in.
+
+## New clinic accounts
+
+Choose **Create account** from sign-in, enter clinic details and a unique workspace ID, then create the owner account using an email and password. Sign in as that owner to set up staff and appointment hours. The installation account `owner` is the SaaS administrator; see [Tenant accounts](TENANTS.md).
 
 ## Patients
 

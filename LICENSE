@@ -7,5 +7,6 @@ CARE and CARE Frontend are MIT-licensed works of Open Healthcare Network.
 Their workflow/UI references and any adapted portions retain the notices in
 LICENSES/CARE-MIT.txt and LICENSES/CARE-Frontend-MIT.txt.
 
-IBM Plex Sans is licensed under the SIL Open Font License; see LICENSES/IBM-Plex-Sans-OFL.txt.
+IBM Plex Sans and Manrope are licensed under the SIL Open Font License; see
+LICENSES/IBM-Plex-Sans-OFL.txt and LICENSES/Manrope-OFL.txt.
 Moqui Framework and container dependencies retain their upstream licenses.

@@ -1,9 +1,17 @@
 <services>
   <service verb="bootstrap" noun="Installation" authenticate="anonymous-all" allow-remote="false">
     <actions><script><![CDATA[
+      // Avoid connection-pool starvation while parallel first-load requests wait for provisioning.
+      synchronized ("idea.hms.installation.bootstrap".intern()) {
+
       // One-time provisioning uses environment secrets, never request parameters.
       def clinic = ec.entity.find('idea.hms.Clinic').condition('organizationPartyId','IDEA').disableAuthz().forUpdate(true).one()
-      if (!clinic || clinic.ownerUserId) return
+      if (!clinic) return
+      if (clinic.ownerUserId) {
+        if (!ec.entity.find('idea.hms.PlatformAdmin').condition('userId',clinic.ownerUserId).disableAuthz().one())
+          ec.entity.makeValue('idea.hms.PlatformAdmin').setAll([userId:clinic.ownerUserId,active:'Y']).create()
+        return
+      }
       String password = System.getenv('IDEA_ADMIN_PASSWORD')
       if (!password || password.length() < 14) throw new IllegalStateException('Set IDEA_ADMIN_PASSWORD to a unique password of at least 14 characters.')
       def out = ec.service.sync().name('org.moqui.impl.UserServices.create#UserAccount').disableAuthz()
@@ -12,15 +20,28 @@
       ec.entity.makeValue('idea.hms.Membership').setAll([organizationPartyId:'IDEA',userId:out.userId,role:'OWNER',displayName:'Clinic owner',active:'Y']).create()
       clinic.ownerUserId = out.userId
       clinic.update()
+      ec.entity.makeValue('idea.hms.PlatformAdmin').setAll([userId:out.userId,active:'Y']).create()
+
+      }
     ]]></script></actions>
   </service>
   <service verb="get" noun="Access" authenticate="anonymous-all" allow-remote="false" transaction="ignore">
     <out-parameters><parameter name="membership" type="Map"/></out-parameters>
     <actions><script><![CDATA[
       if (!ec.user.userId) throw new IllegalArgumentException('Please sign in to continue.')
+      def platform = ec.entity.find('idea.hms.PlatformAdmin').condition('userId',ec.user.userId).disableAuthz().useCache(false).one()
+      if (platform?.active == 'Y' && ec.web?.sessionAttributes?.ideaWorkspace != 'clinic') {
+        membership=[userId:ec.user.userId,role:'PLATFORM_ADMIN',displayName:'SaaS administrator']; return
+      }
       def rows = ec.entity.find('idea.hms.Membership').condition('userId',ec.user.userId).condition('active','Y').disableAuthz().useCache(false).limit(2).list()
       if (rows.size() != 1 || !(rows[0].role in ['OWNER','RECEPTION','DOCTOR'])) throw new IllegalArgumentException('Your account does not have access to this clinic.')
+      def tenants = ec.entity.find('idea.hms.Tenant').condition('organizationPartyId',rows[0].organizationPartyId).disableAuthz().useCache(false).list()
+      if (tenants && tenants[0].status != 'Active') {
+        ec.web?.request?.setAttribute('ideaPublicError','This clinic is suspended. Contact the idea HMS administrator.')
+        throw new IllegalArgumentException('Clinic access is suspended.')
+      }
       membership = new LinkedHashMap(rows[0])
+      membership.isPlatformAdmin = platform?.active == 'Y'
     ]]></script></actions>
   </service>
 </services>

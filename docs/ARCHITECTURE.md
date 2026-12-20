@@ -4,6 +4,7 @@
 
 ```text
 component/
+  idea-hms-saas/          Tenant provisioning, workspace IDs, platform metadata and access lifecycle
   idea-hms-base/          Clinic membership, access, audit, request idempotency, service orchestration
   idea-hms-app/           Custom Moqui screen, FreeMarker shell, CSS, JavaScript, diamond/font assets
   idea-hms-patients/      Patient identity and demographics
@@ -56,3 +57,7 @@ These preserve the selected business workflow, not CARE's entire schema or sourc
 - A request key is scoped to clinic, user, action and payload digest. Changed reuse is rejected. Password values are excluded from this digest; password hashing belongs only to the native authentication service.
 
 Runtime data, settings, logs, credentials, test artifacts and backups are excluded from Git. The other projects in C:/Projects are independent of this repository.
+
+## Tenant registration and platform roles
+
+The new idea-hms-saas component follows Zenith's workspace canonicalization and atomic organization/owner provisioning structure. Clinic identity, owner membership and tenant metadata are committed together. PlatformAdmin is a separate server-established mapping; it is never selected by signup payloads. Every clinic request still obtains its organization from authenticated Membership, with a tenant-status gate. See [Tenant accounts](TENANTS.md) and [Upgrade notes](infra/migrations/002-tenant-accounts.md).

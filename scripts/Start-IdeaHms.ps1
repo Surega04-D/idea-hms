@@ -13,7 +13,7 @@ if (-not (Test-Path -LiteralPath (Join-Path $ProjectRoot '.env'))) {
     }
     $OwnerSecret = New-IdeaSecret
     @("IDEA_PORT=$Port", "IDEA_DB_PASSWORD=$(New-IdeaSecret)", "IDEA_ENCRYPTION_KEY=$(New-IdeaSecret)", "IDEA_ADMIN_PASSWORD=$OwnerSecret") | Set-Content -LiteralPath .env -Encoding utf8
-    @("idea HMS local owner account", "URL: http://localhost:$Port", 'Username: owner', "Password: $OwnerSecret", '', 'Keep this file private. It is excluded from Git.') | Set-Content -LiteralPath .local\credentials.txt -Encoding utf8
+    @("idea HMS local SaaS administrator account", "URL: http://localhost:$Port", 'Username: owner', "Password: $OwnerSecret", '', 'Keep this file private. It is excluded from Git.') | Set-Content -LiteralPath .local\credentials.txt -Encoding utf8
 }
 & (Join-Path $PSScriptRoot 'Prepare-Runtime.ps1')
 docker compose up -d --build

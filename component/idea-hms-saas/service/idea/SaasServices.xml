@@ -1,0 +1,111 @@
+<services>
+  <service verb="check" noun="Workspace" authenticate="anonymous-all" allow-remote="false" transaction="ignore">
+    <in-parameters><parameter name="code"/></in-parameters>
+    <out-parameters><parameter name="result" type="Map"/></out-parameters>
+    <actions><script><![CDATA[
+      String canonical=(code ?: '').toString().trim().toLowerCase()
+      def reserved=['www','admin','owner','api','app','apps','rest','login','logout','signup','system','support','billing','assets','status','test','demo','idea','ideahms','platform','saas']
+      boolean valid=canonical ==~ /[a-z0-9][a-z0-9-]{1,28}[a-z0-9]/
+      valid=valid && !canonical.contains('--') && !reserved.contains(canonical)
+      boolean available=valid && ec.entity.find('idea.hms.Tenant').condition('workspaceCode',canonical).disableAuthz().useCache(false).count()==0
+      result=[ok:true,canonical:canonical,valid:valid,available:available,reason:!valid?'Use 3–30 lowercase letters, numbers or single hyphens. Choose a non-reserved ID.':!available?'This workspace ID is already in use.':'Available']
+    ]]></script></actions>
+  </service>
+  <service verb="register" noun="Tenant" authenticate="anonymous-all" allow-remote="false">
+    <in-parameters><parameter name="payload" type="Map" required="true"/><parameter name="requestKey" required="true"/></in-parameters>
+    <out-parameters><parameter name="result" type="Map"/></out-parameters>
+    <actions><script><![CDATA[
+      def fail={ String message -> ec.web?.request?.setAttribute('ideaPublicError',message); throw new IllegalArgumentException(message) }
+      if (ec.user.userId) fail('Sign out before creating a separate clinic account.')
+      // One durable lock serializes workspace/email uniqueness and account provisioning.
+      ec.entity.find('idea.hms.Clinic').condition('organizationPartyId','IDEA').disableAuthz().forUpdate(true).one()
+      if (!(requestKey ==~ /[a-zA-Z0-9-]{16,80}/)) fail('A valid signup request key is required.')
+      def clean={ String key, int max ->
+        String value=(payload[key] ?: '').toString().trim()
+        if (!value || value.length()>max) fail('Please check '+key+'.')
+        value
+      }
+      String name=clean('clinicName',200)
+      String ownerName=clean('ownerName',200)
+      String email=clean('email',200).toLowerCase()
+      String phone=clean('phone',30)
+      String password=(payload.password ?: '').toString()
+      if (!(email ==~ /[^\s@]+@[^\s@]+\.[^\s@]+/)) fail('Enter a valid owner email address.')
+      if (!(phone ==~ /[+0-9() .-]{6,30}/)) fail('Enter a valid clinic phone number.')
+      if (password.length()<14 || password.length()>200 || !(password =~ /[0-9]/) || !(password =~ /[^a-zA-Z0-9]/)) fail('Use a password of at least 14 characters, including a number and a symbol.')
+      if (password != payload.confirmPassword) fail('The password confirmation does not match.')
+      String sessionHash=java.security.MessageDigest.getInstance('SHA-256').digest(ec.web.session.id.getBytes('UTF-8')).encodeHex().toString()
+      def prior=ec.entity.find('idea.hms.Tenant').condition('signupKey',requestKey).disableAuthz().useCache(false).list()
+      if (prior) {
+        def previous=prior[0]
+        if (previous.signupSession != sessionHash || previous.ownerEmail != email || previous.workspaceCode != (payload.workspaceCode ?: '').toString().trim().toLowerCase()) fail('This signup request was already used. Please start again.')
+        result=[ok:true,tenantId:previous.tenantId,workspaceCode:previous.workspaceCode,email:email,replayed:true]; return
+      }
+      def workspace=ec.service.sync().name('idea.SaasServices.check#Workspace').parameters([code:payload.workspaceCode]).call().result
+      if (!workspace?.available) fail(workspace?.reason ?: 'Choose an available workspace ID.')
+      if (ec.entity.find('moqui.security.UserAccount').condition('username',email).disableAuthz().useCache(false).count()>0 || ec.entity.find('moqui.security.UserAccount').condition('emailAddress',email).disableAuthz().useCache(false).count()>0) fail('An account already uses that email. Sign in or use another email.')
+      String org=UUID.randomUUID().toString()
+      def account=ec.service.sync().name('org.moqui.impl.UserServices.create#UserAccount').disableAuthz().parameters([username:email,emailAddress:email,userFullName:ownerName,newPassword:password,newPasswordVerify:password,requirePasswordChange:'N']).call()
+      if (ec.message.hasError() || !account?.userId) fail('The owner account could not be created. Check your details and try again.')
+      ec.entity.makeValue('idea.hms.Clinic').setAll([organizationPartyId:org,name:name,phone:phone,ownerUserId:account.userId,nextPatient:1,nextInvoice:1,nextReceipt:1]).create()
+      ec.entity.makeValue('idea.hms.Membership').setAll([organizationPartyId:org,userId:account.userId,role:'OWNER',displayName:ownerName,active:'Y']).create()
+      String tenantId=UUID.randomUUID().toString()
+      ec.entity.makeValue('idea.hms.Tenant').setAll([tenantId:tenantId,organizationPartyId:org,workspaceCode:workspace.canonical,ownerUserId:account.userId,ownerEmail:email,status:'Active',createdAt:ec.user.nowTimestamp,signupKey:requestKey,signupSession:sessionHash]).create()
+      ec.entity.makeValue('idea.hms.AuditEvent').setAll([auditEventId:UUID.randomUUID().toString(),organizationPartyId:org,userId:account.userId,action:'tenant.register',targetId:tenantId,createdAt:ec.user.nowTimestamp]).create()
+      result=[ok:true,tenantId:tenantId,workspaceCode:workspace.canonical,email:email]
+    ]]></script></actions>
+  </service>
+  <service verb="select" noun="Workspace" authenticate="anonymous-all" allow-remote="false" transaction="ignore">
+    <in-parameters><parameter name="mode" required="true"/></in-parameters>
+    <out-parameters><parameter name="result" type="Map"/></out-parameters>
+    <actions><script><![CDATA[
+      def admin=ec.user.userId ? ec.entity.find('idea.hms.PlatformAdmin').condition('userId',ec.user.userId).disableAuthz().useCache(false).one() : null
+      if (admin?.active != 'Y' || !(mode in ['platform','clinic'])) throw new IllegalArgumentException('Platform administrator access is required.')
+      if (mode == 'clinic') {
+        def memberships=ec.entity.find('idea.hms.Membership').condition('userId',ec.user.userId).condition('active','Y').disableAuthz().useCache(false).list()
+        if (memberships.size()!=1) throw new IllegalArgumentException('No internal clinic workspace is assigned.')
+      }
+      ec.web.sessionAttributes.ideaWorkspace=mode
+      result=[ok:true]
+    ]]></script></actions>
+  </service>
+  <service verb="get" noun="PlatformState" authenticate="anonymous-all" allow-remote="false">
+    <out-parameters><parameter name="result" type="Map"/></out-parameters>
+    <actions><script><![CDATA[
+      def access=ec.service.sync().name('idea.SecurityServices.get#Access').call().membership
+      if (access?.role != 'PLATFORM_ADMIN') throw new IllegalArgumentException('Platform administrator access is required.')
+      def tenants=ec.entity.find('idea.hms.Tenant').disableAuthz().useCache(false).orderBy('-createdAt').list().collect { tenant ->
+        def clinic=ec.entity.find('idea.hms.Clinic').condition('organizationPartyId',tenant.organizationPartyId).disableAuthz().one()
+        [tenantId:tenant.tenantId,workspaceCode:tenant.workspaceCode,name:clinic?.name,phone:clinic?.phone,ownerEmail:tenant.ownerEmail,status:tenant.status,statusReason:tenant.statusReason,createdAt:tenant.createdAt,staffCount:ec.entity.find('idea.hms.Membership').condition('organizationPartyId',tenant.organizationPartyId).condition('active','Y').disableAuthz().count()]
+      }
+      result=[ok:true,mode:'platform',user:[userId:ec.user.userId,name:'SaaS administrator',role:'PLATFORM_ADMIN',isPlatformAdmin:true],clinic:[name:'idea HMS Platform'],tenants:tenants,patients:[],members:[],appointments:[],visits:[],amendments:[],schedules:[],invoices:[],lines:[],receipts:[],refunds:[],balances:[:],audit:[]]
+    ]]></script></actions>
+  </service>
+  <service verb="execute" noun="PlatformAction" authenticate="anonymous-all" allow-remote="false">
+    <in-parameters><parameter name="action" required="true"/><parameter name="payload" type="Map" required="true"/><parameter name="requestKey" required="true"/></in-parameters>
+    <out-parameters><parameter name="result" type="Map"/></out-parameters>
+    <actions><script><![CDATA[
+      def access=ec.service.sync().name('idea.SecurityServices.get#Access').call().membership
+      def fail={ String message -> ec.web?.request?.setAttribute('ideaPublicError',message); throw new IllegalArgumentException(message) }
+      if (access?.role != 'PLATFORM_ADMIN') fail('Platform administrator access is required.')
+      ec.entity.find('idea.hms.Clinic').condition('organizationPartyId','IDEA').disableAuthz().forUpdate(true).one()
+      String target
+      if (action == 'tenant.status') {
+        def tenant=ec.entity.find('idea.hms.Tenant').condition('tenantId',payload.tenantId).disableAuthz().useCache(false).forUpdate(true).one()
+        if (!tenant || !(payload.status in ['Active','Suspended'])) fail('Choose a valid clinic and status.')
+        String reason=(payload.reason ?: '').toString().trim()
+        if (payload.status == 'Suspended' && (!reason || reason.length()>200)) fail('Give a reason for suspending this clinic (up to 200 characters).')
+        tenant.status=payload.status; tenant.statusReason=payload.status == 'Suspended' ? reason : null; tenant.update(); target=tenant.tenantId
+      } else if (action == 'password.change') {
+        String old=(payload.oldPassword ?: '').toString(); String next=(payload.newPassword ?: '').toString()
+        if (next.length()<14 || next.length()>200 || next!=payload.confirmPassword) fail('Enter a new password of at least 14 characters with matching confirmation.')
+        if (!ec.user.loginUser(ec.user.username,old)) fail('The current password is incorrect.')
+        def changed=ec.service.sync().name('org.moqui.impl.UserServices.update#Password').disableAuthz().parameters([userId:ec.user.userId,oldPassword:old,newPassword:next,newPasswordVerify:next]).call()
+        if (ec.message.hasError() || !changed?.updateSuccessful) fail('Password could not be changed. Include a digit and a symbol.')
+        target=ec.user.userId
+      } else fail('This action is not available in the SaaS administrator workspace.')
+      ec.entity.makeValue('idea.hms.AuditEvent').setAll([auditEventId:UUID.randomUUID().toString(),organizationPartyId:'IDEA',userId:ec.user.userId,action:action,targetId:target,createdAt:ec.user.nowTimestamp]).create()
+      result=[ok:true,id:target]
+    ]]></script></actions>
+  </service>
+</services>

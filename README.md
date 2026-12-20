@@ -2,15 +2,15 @@
 
 A focused clinic management system by **Ideastone Technologies**. Patients, appointments, clinical history, invoices, payments, advances and dues in one workspace.
 
-Uranian blue **#AFDBF5**, a faceted diamond identity, IBM Plex Sans typography, and the familiar CARE layout: sidebar, clinic header, patient workspace, tabs, tables and side drawers.
+Uranian blue **#AFDBF5**, a faceted diamond identity, Manrope branding and IBM Plex Sans interface typography, and the familiar CARE layout: sidebar, clinic header, patient workspace, tabs, tables and side drawers.
 
-![idea HMS workspace](docs/screenshots/workspace.png)
+![idea HMS sign-in](docs/screenshots/sign-in.png)
 
 ## Run on this computer
 
 Open **Start-IdeaHMS.cmd**, then visit **http://localhost:4180**. Docker Desktop must be running. The first start builds the application and initializes PostgreSQL.
 
-- Owner username: `owner`.
+- SaaS administrator username: `owner`.
 - Your generated password is in **.local/credentials.txt**. It is unique to this installation and excluded from Git.
 - Local settings: `.env`. Preserve this file with your backups; changing its initial owner password does not reset an existing account.
 - Stop: `powershell -File scripts/Stop-IdeaHms.ps1`.
@@ -20,10 +20,12 @@ On another computer: clone, run `python scripts/init_env.py`, `python scripts/pr
 
 ## First setup
 
-1. Sign in as owner. In **Clinic settings**, set the clinic name, contact and address.
+1. Choose **Create account** on the sign-in page to register a tenant clinic and its owner. Sign in using the new owner email and password. In **Clinic settings**, complete the clinic details.
 2. Add your doctor and reception/cashier accounts. Give each person their own credentials.
 3. Add doctor working hours for each weekday and choose appointment slot length.
 4. Register a patient, book an appointment and begin using the clinic workflow.
+
+The original `owner` account opens SaaS overview to manage tenant clinics. Its **Internal workspace** preserves the original clinic and records. See [Tenant accounts](docs/TENANTS.md).
 
 **Daily flow:** Patients → Book appointment → Check in → Start visit → Complete clinical notes → Create bill → Review & issue → Collect payment.
 
@@ -31,7 +33,7 @@ The patient workspace always brings appointments, clinical history and billing t
 
 ## Stack and provenance
 
-Like `zenith-erp`: **Moqui 4 / Java / Groovy**, XML entities and services, FreeMarker screens, PostgreSQL, Docker and nginx, component-based source, source guards, a CI template and explicit clinic isolation. Six focused `idea-hms-*` components replace the ERP module catalogue.
+Like `zenith-erp`: **Moqui 4 / Java / Groovy**, XML entities and services, FreeMarker screens, PostgreSQL, Docker and nginx, component-based source, source guards, a CI template and explicit clinic isolation. Seven focused `idea-hms-*` components replace the ERP module catalogue.
 
 CARE supplies the workflow and UI reference. This is an **independent Moqui implementation of the selected CARE workflows**, rather than a copy of the complete Django application. It has its own database and login accounts; it does not share CARE or Zenith patient/customer data. Existing installations are unchanged.
 
@@ -39,6 +41,7 @@ The clinic UI is deliberately a single custom Moqui web surface. It does not exp
 
 ## Documentation
 
+- [Tenant signup and SaaS administration](docs/TENANTS.md)
 - [Clinic workflow guide](docs/WORKFLOWS.md)
 - [Architecture and CARE/Zenith mapping](docs/ARCHITECTURE.md)
 - [Security and production setup](SECURITY.md)
@@ -56,7 +59,7 @@ npm test
 
 The browser/API suite creates a separate throwaway clinic, verifies appointments, clinical records, partial payments, advances, refunds, idempotency, CSRF, role restrictions and clinic isolation, then removes its captured test records. Chrome, Docker and the running local app are required. Local test traces/screenshots are ignored because they may contain record contents.
 
-This is version **0.1.0**. See SECURITY.md and docs/VERIFICATION.md before putting real clinic data into a deployed installation.
+This is version **0.2.0**. See SECURITY.md and docs/VERIFICATION.md before putting real clinic data into a deployed installation.
 
 Original code © Ideastone Technologies. Third-party notices: [LICENSES](LICENSES/).
 

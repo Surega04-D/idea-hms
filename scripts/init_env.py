@@ -22,7 +22,7 @@ if not target.exists():
     credentials = local / "credentials.txt"
     fd = os.open(credentials, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as stream:
-        stream.write("idea HMS local login\nURL: http://localhost:4180\nUsername: owner\nPassword: " + password + "\nKeep private. Excluded from Git.\n")
+        stream.write("idea HMS local SaaS administrator login\nURL: http://localhost:4180\nUsername: owner\nPassword: " + password + "\nKeep private. Excluded from Git.\n")
     print("Local settings created. Owner login: .local/credentials.txt")
 else:
     print("Existing local settings retained.")
