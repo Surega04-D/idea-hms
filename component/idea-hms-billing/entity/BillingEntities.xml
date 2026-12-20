@@ -1,6 +1,43 @@
 <entities>
+  <entity entity-name="ServiceDefinition" package="idea.hms">
+    <field name="serviceId" type="id" is-pk="true"/>
+    <field name="organizationPartyId" type="id"/>
+    <field name="name" type="text-medium"/>
+    <field name="nameKey" type="text-medium"/>
+    <field name="catalogueType" type="text-short" default="'service'"/>
+    <field name="unit" type="text-short" default="'procedure'"/>
+    <field name="description" type="text-long"/>
+    <field name="unitPrice" type="currency-amount"/>
+    <field name="active" type="text-indicator" default="'Y'"/>
+    <field name="createdAt" type="date-time"/>
+    <field name="updatedAt" type="date-time"/>
+    <index name="IDEA_SERVICE_NAME" unique="true"><index-field name="organizationPartyId"/><index-field name="nameKey"/></index>
+  </entity>
+  <entity entity-name="ChargeItem" package="idea.hms">
+    <field name="chargeId" type="id" is-pk="true"/>
+    <field name="organizationPartyId" type="id"/>
+    <field name="patientId" type="id"/>
+    <field name="serviceId" type="id"/>
+    <field name="catalogueType" type="text-short"/>
+    <field name="description" type="text-medium"/>
+    <field name="unit" type="text-short"/>
+    <field name="quantity" type="number-decimal"/>
+    <field name="catalogueUnitPrice" type="currency-amount"/>
+    <field name="unitPrice" type="currency-amount"/>
+    <field name="amount" type="currency-amount"/>
+    <field name="status" type="text-short" default="'Billable'"/>
+    <field name="invoiceId" type="id"/>
+    <field name="createdAt" type="date-time"/>
+    <field name="createdBy" type="id"/>
+    <field name="cancelReason" type="text-long"/>
+    <index name="IDEA_CHARGE_PATIENT"><index-field name="organizationPartyId"/><index-field name="patientId"/><index-field name="status"/></index>
+  </entity>
   <entity entity-name="Invoice" package="idea.hms">
     <field name="invoiceId" type="id" is-pk="true"/>
+    <field name="nextAppointmentJson" type="text-long"/>
+    <field name="nextAppointmentId" type="id"/>
+    <field name="draftPaymentsJson" type="text-long"/>
+    <field name="draftUseAdvance" type="text-indicator"/>
     <field name="organizationPartyId" type="id"/>
     <field name="patientId" type="id"/>
     <field name="visitId" type="id"/>
@@ -17,16 +54,22 @@
   </entity>
   <entity entity-name="InvoiceLine" package="idea.hms">
     <field name="invoiceLineId" type="id" is-pk="true"/>
+    <field name="chargeId" type="id"/>
     <field name="organizationPartyId" type="id"/>
     <field name="invoiceId" type="id"/>
+    <field name="serviceId" type="id"/>
+    <field name="catalogueType" type="text-short"/>
     <field name="description" type="text-medium"/>
+    <field name="unit" type="text-short" default="'item'"/>
     <field name="quantity" type="number-decimal"/>
+    <field name="catalogueUnitPrice" type="currency-amount"/>
     <field name="unitPrice" type="currency-amount"/>
     <field name="amount" type="currency-amount"/>
     <relationship type="one" related="idea.hms.Invoice"/>
   </entity>
   <entity entity-name="Receipt" package="idea.hms">
     <field name="receiptId" type="id" is-pk="true"/>
+    <field name="paymentGroupId" type="id"/>
     <field name="organizationPartyId" type="id"/>
     <field name="patientId" type="id"/>
     <field name="receiptNumber" type="text-short"/>

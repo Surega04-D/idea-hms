@@ -22,6 +22,8 @@ const icons = {
     '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6M8 13h8M8 17h6"/>',
   billing:
     '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 10h18M7 15h3"/>',
+  medicine:
+    '<g transform="rotate(45 12 12)"><rect x="8" y="2" width="8" height="20" rx="4"/><path d="M8 12h8"/></g>',
   settings:
     '<path d="m9 3-1 3-3 1-2 5 2 5 3 1 1 3h6l1-3 3-1 2-5-2-5-3-1-1-3Z"/><circle cx="12" cy="12" r="3"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
@@ -155,6 +157,10 @@ let appointmentDate = localDate();
 let appointmentStatus = "";
 let appointmentDoctor = "";
 let billingFilter = "all";
+let accountQuery = "";
+let accountFilter = "all";
+let billDraft = null;
+let billSaving = false;
 let drawerFocus;
 const hasPermission = (permission) =>
   state?.user.role === "OWNER" || state?.user.permissions?.includes(permission);
@@ -184,6 +190,8 @@ const accessModules = [
     "Billing & dues",
     "Bills, payments, advances and pending balances.",
   ],
+  ["treatments", "Treatments", "Treatment names, units and rates."],
+  ["medicines", "Medicines", "Medicine names, units and rates."],
 ];
 const rolePermissions = {
   DOCTOR: [
@@ -204,9 +212,15 @@ const rolePermissions = {
   ],
 };
 const homePage = () =>
-  ["overview", "patients", "appointments", "history", "billing"].find((page) =>
-    canView(page === "history" ? "clinical" : page),
-  ) || "access";
+  [
+    "overview",
+    "patients",
+    "appointments",
+    "history",
+    "billing",
+    "treatments",
+    "medicines",
+  ].find((page) => canView(page === "history" ? "clinical" : page)) || "access";
 const owner = () => state?.user.role === "OWNER";
 const patient = (id) => state.patients.find((p) => p.patientId === id);
 const memberName = (id) =>
@@ -250,6 +264,8 @@ async function api(path, body) {
           (response.status === 403 && path === "state")) &&
         path !== "login"
       ) {
+        billDraft = null;
+        billSaving = false;
         state = null;
         renderLogin(result.error);
       }
@@ -269,6 +285,7 @@ function notify(message) {
 }
 async function refresh() {
   state = await api("state");
+  if (!canManage("billing")) billDraft = null;
   render();
 }
 async function mutate(action, payload, key = crypto.randomUUID()) {
@@ -290,6 +307,8 @@ const authViews = createAuthViews({
   field,
   escape: esc,
   onSignedIn: async () => {
+    billDraft = null;
+    billSaving = false;
     await refresh();
     go(state.mode === "platform" ? "platform" : homePage());
   },
@@ -297,13 +316,14 @@ const authViews = createAuthViews({
 const mobileSidebar = matchMedia("(max-width: 760px)");
 let mobileNavOpen = false;
 let sidebarCollapsed = false;
+let billingMenuOpen = true;
 try {
   sidebarCollapsed = localStorage.getItem("idea.sidebarCollapsed") === "1";
 } catch {}
 function applySidebarState() {
   const mobile = mobileSidebar.matches;
   document.documentElement.classList.toggle(
-    "sidebar-collapsed",
+    "navigation-hidden",
     Boolean(state) && !mobile && sidebarCollapsed,
   );
   document.body.classList.toggle(
@@ -313,8 +333,9 @@ function applySidebarState() {
   const sidebar = $(".sidebar");
   if (!sidebar) return;
   sidebar.classList.toggle("open", mobile && mobileNavOpen);
-  sidebar.inert = mobile && !mobileNavOpen;
-  sidebar.setAttribute("aria-hidden", String(mobile && !mobileNavOpen));
+  const hidden = mobile ? !mobileNavOpen : sidebarCollapsed;
+  sidebar.inert = hidden;
+  sidebar.setAttribute("aria-hidden", String(hidden));
   $(".sidebar-scrim")?.classList.toggle("active", mobile && mobileNavOpen);
   $$('[data-action="sidebar-toggle"]').forEach((button) => {
     button.setAttribute(
@@ -322,7 +343,7 @@ function applySidebarState() {
       String(mobile ? mobileNavOpen : !sidebarCollapsed),
     );
     if (button.classList.contains("desktop-menu")) {
-      const label = sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar";
+      const label = sidebarCollapsed ? "Show menu" : "Hide menu";
       button.setAttribute("aria-label", label);
       button.title = label;
     }
@@ -337,6 +358,7 @@ mobileSidebar.addEventListener("change", () => {
   applySidebarState();
 });
 function layout(body, active) {
+  const billingExpanded = active === "billing" && billingMenuOpen;
   document.body.classList.remove("auth-page");
   const platform = state.mode === "platform";
   const home = platform ? "platform" : homePage();
@@ -352,7 +374,13 @@ function layout(body, active) {
           ? [["appointments", "Appointments", "calendar"]]
           : []),
         ...(canClinical() ? [["history", "Clinical history", "history"]] : []),
-        ...(canBilling() ? [["billing", "Billing & dues", "billing"]] : []),
+        ...(canBilling() ? [["billing", "Billing", "billing"]] : []),
+        ...(canView("treatments")
+          ? [["treatments", "Treatments", "clinic"]]
+          : []),
+        ...(canView("medicines")
+          ? [["medicines", "Medicines", "medicine"]]
+          : []),
       ];
   document.title = `${platform ? "SaaS admin" : state.clinic.name} · idea HMS`;
   $("#app").innerHTML =
@@ -361,15 +389,15 @@ function layout(body, active) {
       <a class="brand" href="#/${home}" aria-label="idea HMS overview">${brand()}<p class="powered">IDEASTONE TECHNOLOGIES</p></a>
       <button class="btn ghost icon sidebar-close" data-action="close-navigation" aria-label="Close navigation">${icon("close", 17)}</button>
       <div class="nav-heading">${platform ? "SaaS administration" : "Clinic workspace"}</div>
-      <nav aria-label="Main navigation">${links.map(([id, label, ico]) => `<a class="nav-link ${id === active ? "active" : ""}" href="#/${id}" title="${label}" aria-label="${label}" ${id === active ? 'aria-current="page"' : ""}>${icon(ico)}<span class="nav-label">${label}</span>${id === "appointments" ? `<span class="count">${state.appointments.filter((a) => localDate(toDate(a.startsAt)) === localDate() && !["Cancelled", "No show", "Completed"].includes(a.status)).length}</span>` : ""}</a>`).join("")}</nav>
+      <nav aria-label="Main navigation">${links.map(([id, label, ico]) => `<a class="nav-link ${id === active ? "active" : ""}" href="#/${id}" title="${label}" aria-label="${label}" ${id === "billing" ? `data-action="billing-toggle" aria-controls="billing-submenu" aria-expanded="${billingExpanded}"` : ""} ${id === active ? 'aria-current="page"' : ""}>${icon(ico)}<span class="nav-label">${label}</span>${id === "billing" ? `<span class="nav-label nav-chevron">${icon(billingExpanded ? "down" : "chevron", 12)}</span>` : ""}${id === "appointments" ? `<span class="count">${state.appointments.filter((a) => localDate(toDate(a.startsAt)) === localDate() && !["Cancelled", "No show", "Completed"].includes(a.status)).length}</span>` : ""}</a>${id === "billing" ? billingNavigation(billingExpanded) : ""}`).join("")}</nav>
       <div class="sidebar-bottom">${!platform && owner() ? `<div class="nav-heading">Administration</div><a href="#/settings" class="nav-link ${active === "settings" ? "active" : ""}" title="Clinic settings" aria-label="Clinic settings">${icon("settings")}<span class="nav-label">Clinic settings</span></a>` : ""}
       ${state.user.isPlatformAdmin ? button(platform ? "Internal workspace" : "SaaS admin", "workspace-switch", platform ? "clinic" : "platform", "small ghost platform-return", platform ? "clinic" : "overview") : ""}
       <div class="sidebar-footnote">A simpler day at your clinic.<br><span class="small">idea HMS · v0.2.0</span></div>
       <div class="user-menu"><button class="account-menu" data-action="change-password" aria-label="Change password" title="${esc(state.user.name)} · Change password">${avatar(state.user.name, "tiny")}<span class="account-copy"><strong>${esc(state.user.name)}</strong><small>${esc(roleLabel(state.user.role))}</small></span></button><button class="btn ghost icon" data-action="logout" aria-label="Sign out" title="Sign out">${icon("logout", 15)}</button></div></div>
     </aside>
     <main class="app-shell"><header class="topbar">
-      <button class="btn ghost icon mobile-menu" data-action="sidebar-toggle" aria-label="Toggle navigation" aria-controls="clinic-sidebar">${icon("menu")}</button>
-      <button class="btn ghost icon desktop-menu" data-action="sidebar-toggle" aria-label="Collapse sidebar" aria-controls="clinic-sidebar">${icon("panel", 17)}</button>
+      <button class="btn navigation-menu mobile-menu" data-action="sidebar-toggle" aria-label="Toggle navigation" aria-controls="clinic-sidebar">${icon("menu", 17)}<span>Menu</span></button>
+      <button class="btn navigation-menu desktop-menu" data-action="sidebar-toggle" aria-label="Hide menu" aria-controls="clinic-sidebar">${icon("menu", 17)}<span>Menu</span></button>
       <span class="top-divider"></span><a class="clinic-switcher" href="#/${home}">${icon(platform ? "shield" : "clinic", 18)}${esc(state.clinic.name)}${icon("down", 13)}</a>
       ${!platform && canView("patients") ? `<button class="global-search" data-action="search" aria-label="Search patients">${icon("search", 15)}<span>Search patients…</span><kbd>Ctrl K</kbd></button>` : '<span class="spacer"></span>'}
       <span class="today">${day(new Date())}</span>${avatar(state.user.name, "tiny")}
@@ -411,10 +439,15 @@ function appointmentTable(list, compact = false) {
       "calendar",
     );
   return `<div class="table-wrap"><table><thead><tr><th>Patient</th><th>Time</th>${compact ? "" : "<th>Doctor</th>"}<th>Status</th><th class="right">Actions</th></tr></thead><tbody>${list
-    .sort((a, b) => toDate(a.startsAt) - toDate(b.startsAt))
-    .map(
-      (a) =>
-        `<tr><td><a href="#/patients/${esc(a.patientId)}/appointments">${patientName(patient(a.patientId))}</a></td><td><span class="strong">${esc(time(a.startsAt))}</span><div class="muted small">${compact ? "" : esc(day(a.startsAt))}</div></td>${compact ? "" : `<td>${esc(memberName(a.doctorUserId))}</td>`}<td>${pill(a.status)}</td><td class="right"><div class="row justify-end">${canManage("appointments") && a.status === "Booked" ? button("Check in", "checkin", a.appointmentId, "small") : ""}${canManage("clinical") && (owner() || state.user.role !== "DOCTOR" || a.doctorUserId === state.user.userId) && ["Booked", "Checked in", "In consultation"].includes(a.status) ? button(a.status === "In consultation" ? "Open visit" : "Start visit", "visit-start", a.appointmentId, "small primary") : ""}${canManage("appointments") && a.status === "Booked" ? button("Reschedule", "reschedule", a.appointmentId, "small ghost") : ""}${canManage("appointments") && ["Booked", "Checked in"].includes(a.status) ? button("Cancel", "appointment-cancel", a.appointmentId, "small ghost") : ""}${canManage("appointments") && a.status === "Booked" ? button("No show", "no-show", a.appointmentId, "small ghost") : ""}${canClinical() && !["Booked", "Checked in", "In consultation"].includes(a.status) ? `<a class="text-btn" href="#/patients/${esc(a.patientId)}/history">Open patient ${icon("chevron", 12)}</a>` : ""}</div></td></tr>`,
+    .sort(
+      (a, b) =>
+        toDate(a.startsAt || a.date + "T23:59:00+05:30") -
+        toDate(b.startsAt || b.date + "T23:59:00+05:30"),
+    )
+    .map((a) =>
+      a.followUpId
+        ? `<tr><td><a href="#/patients/${esc(a.patientId)}/appointments">${patientName(patient(a.patientId))}</a>${a.reason ? `<p class="muted small">${esc(a.reason)}</p>` : ""}</td><td><span class="strong">Time not set</span><div class="muted small">${esc(day(a.date + "T12:00:00+05:30"))}</div></td>${compact ? "" : `<td>${a.doctorUserId ? esc(memberName(a.doctorUserId)) : "Not assigned"}</td>`}<td>${pill("Time not set")}</td><td class="right">${canManage("appointments") ? button("Set time", "followup-book", a.followUpId, "small primary", "calendar") : ""}</td></tr>`
+        : `<tr><td><a href="#/patients/${esc(a.patientId)}/appointments">${patientName(patient(a.patientId))}</a></td><td><span class="strong">${esc(time(a.startsAt))}</span><div class="muted small">${compact ? "" : esc(day(a.startsAt))}</div></td>${compact ? "" : `<td>${esc(memberName(a.doctorUserId))}</td>`}<td>${pill(a.status)}</td><td class="right"><div class="row justify-end">${canManage("appointments") && a.status === "Booked" ? button("Check in", "checkin", a.appointmentId, "small") : ""}${canManage("clinical") && (owner() || state.user.role !== "DOCTOR" || a.doctorUserId === state.user.userId) && ["Booked", "Checked in", "In consultation"].includes(a.status) ? button(a.status === "In consultation" ? "Open visit" : "Start visit", "visit-start", a.appointmentId, "small primary") : ""}${canManage("appointments") && a.status === "Booked" ? button("Reschedule", "reschedule", a.appointmentId, "small ghost") : ""}${canManage("appointments") && ["Booked", "Checked in"].includes(a.status) ? button("Cancel", "appointment-cancel", a.appointmentId, "small ghost") : ""}${canManage("appointments") && a.status === "Booked" ? button("No show", "no-show", a.appointmentId, "small ghost") : ""}${canClinical() && !["Booked", "Checked in", "In consultation"].includes(a.status) ? `<a class="text-btn" href="#/patients/${esc(a.patientId)}/history">Open patient ${icon("chevron", 12)}</a>` : ""}</div></td></tr>`,
     )
     .join("")}</tbody></table></div>`;
 }
@@ -483,16 +516,17 @@ function patientRows(list, historyOnly) {
     .join("")}</tbody></table></div>`;
 }
 function appointmentsPage() {
-  let list = state.appointments.filter(
+  let list = [...state.appointments, ...(state.followUps || [])].filter(
     (a) =>
-      !appointmentDate || localDate(toDate(a.startsAt)) === appointmentDate,
+      !appointmentDate ||
+      (a.date || localDate(toDate(a.startsAt))) === appointmentDate,
   );
   if (appointmentStatus)
     list = list.filter((a) => a.status === appointmentStatus);
   if (appointmentDoctor)
     list = list.filter((a) => a.doctorUserId === appointmentDoctor);
   layout(
-    `${heading("Appointments", "Book, check in and start a consultation from one place.", canManage("appointments") ? button("Book appointment", "book", "", "primary", "plus") : "")}<section class="card"><div class="toolbar">${field("Date", "filter-date", appointmentDate, "date", 'id="appointment-date"')}${select("Doctor", "filter-doctor", [["", "All doctors"], ...doctors().map((d) => [d.userId, d.displayName])], appointmentDoctor, 'id="appointment-doctor"')}${select("Status", "filter-status", [["", "All statuses"], "Booked", "Checked in", "In consultation", "Completed", "Cancelled", "No show"], appointmentStatus, 'id="appointment-status"')}<span class="spacer"></span>${button("Today", "today", "", "small ghost", "calendar")}</div>${appointmentTable(list)}<div class="table-footer"><span>${list.length} appointments</span><span>Set availability in Clinic settings</span></div></section>`,
+    `${heading("Appointments", "Book, check in and start a consultation from one place.", canManage("appointments") ? button("Book appointment", "book", "", "primary", "plus") : "")}<section class="card"><div class="toolbar">${field("Date", "filter-date", appointmentDate, "date", 'id="appointment-date"')}${select("Doctor", "filter-doctor", [["", "All doctors"], ...doctors().map((d) => [d.userId, d.displayName])], appointmentDoctor, 'id="appointment-doctor"')}${select("Status", "filter-status", [["", "All statuses"], "Booked", "Time not set", "Checked in", "In consultation", "Completed", "Cancelled", "No show"], appointmentStatus, 'id="appointment-status"')}<span class="spacer"></span>${button("Today", "today", "", "small ghost", "calendar")}</div>${appointmentTable(list)}<div class="table-footer"><span>${list.length} appointments${list.some((a) => a.followUpId) ? " & follow-ups" : ""}</span><span>Set availability in Clinic settings</span></div></section>`,
     "appointments",
   );
 }
@@ -500,42 +534,225 @@ function invoiceTable(list, showPatient = true) {
   if (!list.length)
     return empty(
       "No bills here yet",
-      "Create a draft bill, review the items, then issue it to collect payment.",
-      canManage("billing")
-        ? button("Create bill", "invoice-new", "", "primary", "plus")
-        : "",
+      "Create a bill and record any payment in one page.",
+      "",
       "billing",
     );
-  return `<div class="table-wrap"><table><thead><tr><th>Bill number</th>${showPatient ? "<th>Patient</th>" : ""}<th>Date</th><th>Status</th><th class="right">Total</th><th class="right">Due</th><th class="right">Actions</th></tr></thead><tbody>${[
+  return `<div class="table-wrap"><table><thead><tr><th>Bill number</th>${showPatient ? "<th>Patient</th>" : ""}<th>Date</th><th>Status</th><th class="right">Total</th><th class="right">Paid</th><th class="right">Due</th><th class="right">Actions</th></tr></thead><tbody>${[
     ...list,
   ]
     .sort((a, b) => toDate(b.createdAt) - toDate(a.createdAt))
     .map(
       (inv) =>
-        `<tr><td><button class="text-btn" data-action="invoice-view" data-id="${inv.invoiceId}">${esc(inv.invoiceNumber || "Draft bill")}</button></td>${showPatient ? `<td><a href="#/patients/${inv.patientId}/billing">${patientName(patient(inv.patientId))}</a></td>` : ""}<td>${esc(day(inv.issuedAt || inv.createdAt))}</td><td>${pill(invoiceStatus(inv))}</td><td class="right mono">${money(inv.total)}</td><td class="right mono">${inv.status === "Issued" ? money(inv.due) : "—"}</td><td class="right">${inv.status === "Draft" && canManage("billing") ? button("Review & issue", "invoice-view", inv.invoiceId, "small primary") : canManage("billing") && inv.status === "Issued" && Number(inv.due) > 0 ? button("Collect payment", "payment", inv.invoiceId, "small primary") : button("View bill", "invoice-view", inv.invoiceId, "small")}</td></tr>`,
+        `<tr><td><button class="text-btn" data-action="invoice-view" data-id="${inv.invoiceId}">${esc(inv.invoiceNumber || "Draft bill")}</button><p class="invoice-items muted small">${esc(
+          state.lines
+            .filter((line) => line.invoiceId === inv.invoiceId)
+            .map((line) => line.description)
+            .join(", "),
+        )}</p></td>${showPatient ? `<td><a href="#/patients/${inv.patientId}/billing">${patientName(patient(inv.patientId))}</a></td>` : ""}<td>${esc(day(inv.issuedAt || inv.createdAt))}</td><td>${pill(invoiceStatus(inv))}</td><td class="right mono">${money(inv.total)}</td><td class="right mono">${inv.status === "Issued" ? money(inv.paid) : "—"}</td><td class="right mono">${inv.status === "Issued" ? money(inv.due) : "—"}</td><td class="right">${inv.status === "Draft" && canManage("billing") ? button("Review & issue", "invoice-view", inv.invoiceId, "small primary") : canManage("billing") && inv.status === "Issued" && Number(inv.due) > 0 ? button("Collect payment", "payment", inv.invoiceId, "small primary") : button("View bill", "invoice-view", inv.invoiceId, "small")}</td></tr>`,
     )
     .join("")}</tbody></table></div>`;
 }
-function billingPage() {
-  if (!canBilling()) return go("overview");
-  const totals = Object.values(state.balances).reduce(
-    (s, b) => ({
-      due: s.due + Number(b.due),
-      advance: s.advance + Number(b.advance),
-      received: s.received + Number(b.received),
-      billed: s.billed + Number(b.billed),
-    }),
-    { due: 0, advance: 0, received: 0, billed: 0 },
+function billingNavigation(expanded = true) {
+  const section = route()[1] || "invoices";
+  return `<div class="billing-subnav" id="billing-submenu" role="group" aria-label="Billing sections" ${expanded ? "" : "hidden"}>${[
+    ["invoices", "Invoices", "history"],
+    ["accounts", "Accounts", "patients"],
+  ]
+    .map(
+      ([key, label, ico]) =>
+        `<a class="nav-link ${section === key ? "active" : ""}" href="#/billing/${key}" aria-label="${label}" title="${label}" ${section === key ? 'aria-current="page"' : ""}>${icon(ico, 15)}<span class="nav-label">${label}</span></a>`,
+    )
+    .join("")}</div>`;
+}
+function billingTotals() {
+  return Object.values(state.balances).reduce(
+    (totals, b) => {
+      for (const key of Object.keys(totals)) totals[key] += Number(b[key] || 0);
+      return totals;
+    },
+    { due: 0, advance: 0, billed: 0, received: 0, paid: 0, billable: 0 },
   );
-  let list = state.invoices;
-  if (billingFilter === "due")
-    list = list.filter((i) => i.status === "Issued" && Number(i.due) > 0);
-  if (billingFilter === "draft")
-    list = list.filter((i) => i.status === "Draft");
+}
+function accountStatus(b) {
+  if (Number(b.due) > 0) return "Balance due";
+  if (Number(b.advance) > 0) return "Advance available";
+  if (Number(b.billable) > 0) return "Saved items";
+  return Number(b.billed) > 0 ? "Settled" : "No bills";
+}
+function accountPatients() {
+  return state.patients
+    .filter((p) => {
+      const b = balance(p.patientId);
+      return (
+        `${p.name} ${p.mrn} ${p.phone}`
+          .toLowerCase()
+          .includes(accountQuery.toLowerCase()) &&
+        (accountFilter === "all" ||
+          (accountFilter === "due" && Number(b.due) > 0) ||
+          (accountFilter === "unbilled" && Number(b.billable) > 0) ||
+          (accountFilter === "advance" && Number(b.advance) > 0))
+      );
+    })
+    .sort(
+      (a, b) =>
+        Number(balance(b.patientId).due) - Number(balance(a.patientId).due) ||
+        a.name.localeCompare(b.name),
+    );
+}
+function accountRows(list) {
+  if (!list.length)
+    return empty(
+      "No accounts found",
+      state.patients.length
+        ? "Try a different name or account filter."
+        : "Register a patient to start their running billing account.",
+      canManage("patients") && !state.patients.length
+        ? button("Register patient", "patient-new", "", "primary", "plus")
+        : "",
+      "patients",
+    );
+  return `<div class="table-wrap"><table><thead><tr><th>Patient account</th><th>Charges / treatments</th><th class="right">Total billed</th><th class="right">Paid on bills</th><th class="right">Balance due</th><th class="right">Advance</th><th>Status</th><th></th></tr></thead><tbody>${list
+    .map((p) => {
+      const b = balance(p.patientId);
+      const billIds = new Set(
+        state.invoices
+          .filter(
+            (i) => i.patientId === p.patientId && i.status !== "Cancelled",
+          )
+          .map((i) => i.invoiceId),
+      );
+      const names = [
+        ...new Set([
+          ...(state.charges || [])
+            .filter(
+              (c) => c.patientId === p.patientId && c.status !== "Cancelled",
+            )
+            .map((c) => c.description),
+          ...state.lines
+            .filter((l) => billIds.has(l.invoiceId))
+            .map((l) => l.description),
+        ]),
+      ];
+      return `<tr data-account-id="${esc(p.patientId)}"><td><a href="#/billing/accounts/${p.patientId}">${patientName(p)}</a><div class="muted small">${esc(p.phone)}</div></td><td class="account-treatments">${names.length ? esc(names.slice(0, 3).join(", ")) + (names.length > 3 ? ` +${names.length - 3}` : "") : '<span class="muted">No charges yet</span>'}</td><td class="right mono">${money(b.billed)}</td><td class="right mono">${money(b.paid || 0)}</td><td class="right mono strong">${money(b.due)}</td><td class="right mono">${money(b.advance)}</td><td>${pill(accountStatus(b))}</td><td class="right"><a class="btn small" href="#/billing/accounts/${p.patientId}">Open account</a></td></tr>`;
+    })
+    .join("")}</tbody></table></div>`;
+}
+function billingPage(section = "invoices", id = "", tab = "charges") {
+  if (!canBilling()) return go(homePage());
+  if (section === "invoices" && id === "new") return billEditor();
+  if (section === "invoices" && id) return invoiceView(id, true);
+  if (section === "accounts" && id) return accountPage(id, tab);
+  if (section === "payments") return go("billing/accounts");
+  const totals = billingTotals();
+  if (section === "invoices") {
+    let list = state.invoices;
+    if (billingFilter === "due")
+      list = list.filter((i) => i.status === "Issued" && Number(i.due) > 0);
+    if (billingFilter === "draft")
+      list = list.filter((i) => i.status === "Draft");
+    return layout(
+      `${heading("Invoices", "Create bills, record payments and track what is due.", canManage("billing") ? button("Create bill", "invoice-new", "", "primary", "plus") : "")}<div class="stats">${stat("Issued bills", money(totals.billed), "Total of active issued bills", "history")}${stat("Paid on bills", money(totals.paid), "Payments allocated to issued bills", "billing")}${stat("Pending balance", money(totals.due), "Still to be collected", "rupee", totals.due > 0)}${stat("Available advances", money(totals.advance), "Patient credit available to apply", "patients")}</div><section class="card"><div class="toolbar"><div class="row">${button("All bills", "bill-filter", "all", `small ${billingFilter === "all" ? "primary" : ""}`)}${button("Unpaid / part-paid", "bill-filter", "due", `small ${billingFilter === "due" ? "primary" : ""}`)}${button("Drafts", "bill-filter", "draft", `small ${billingFilter === "draft" ? "primary" : ""}`)}</div><span class="spacer"></span><span class="muted small">${list.length} invoices</span></div>${invoiceTable(list)}<div class="table-footer">Drafts and unbilled charges do not add to patient dues.</div></section>`,
+      "billing",
+    );
+  }
+  const list = accountPatients();
   layout(
-    `${heading("Billing & dues", "Clear bills, recorded payments and a balance for every patient.", canManage("billing") ? button("Record advance", "advance-new", "", "", "plus") + button("Create bill", "invoice-new", "", "primary", "plus") : "")}<div class="stats">${stat("Issued bills", money(totals.billed), "Total of active issued bills", "history")}${stat("Net payments", money(totals.received), "Receipts less recorded refunds", "billing")}${stat("Outstanding dues", money(totals.due), "Still to be collected", "rupee", totals.due > 0)}${stat("Available advances", money(totals.advance), "Patient credit available to apply", "patients")}</div><section class="card"><div class="toolbar"><div class="row">${button("All bills", "bill-filter", "all", `small ${billingFilter === "all" ? "primary" : ""}`)}${button("Unpaid / part-paid", "bill-filter", "due", `small ${billingFilter === "due" ? "primary" : ""}`)}${button("Drafts", "bill-filter", "draft", `small ${billingFilter === "draft" ? "primary" : ""}`)}</div><span class="spacer"></span><span class="muted small">${list.length} bills</span></div>${invoiceTable(list)}<div class="table-footer"><span>Drafts do not add to patient dues</span><span>Payments and advances stay in the patient ledger</span></div></section>`,
+    `${heading("Accounts", "A running billing account for every patient.", canManage("billing") ? button("Record advance", "advance-new", "", "", "plus") + button("Create bill", "invoice-new", "", "primary", "plus") : "")}<div class="stats">${stat("Available advances", money(totals.advance), "Patient credit for future bills", "patients")}${stat("Total billed", money(totals.billed), "Active issued invoices", "billing")}${stat("Collected", money(totals.received), "Net payments including advances", "rupee")}${stat("Pending balance", money(totals.due), "Unpaid amounts on issued bills", "rupee", totals.due > 0)}</div><section class="card billing-accounts"><div class="toolbar"><div class="search-input">${icon("search", 15)}<input id="account-search" type="search" value="${esc(accountQuery)}" placeholder="Search patient name, phone or ID" aria-label="Search accounts"></div><span class="spacer"></span>${select(
+      "Account filter",
+      "accountFilter",
+      [
+        ["all", "All accounts"],
+        ["due", "Balance due"],
+
+        ["advance", "Advance available"],
+      ],
+      accountFilter,
+      'id="account-filter"',
+    )}</div><div id="account-results">${accountRows(list)}</div><div class="table-footer"><span id="account-count">${list.length} ${list.length === 1 ? "account" : "accounts"}</span><span>Bills, collected money and balances in one account.</span></div></section>`,
     "billing",
   );
+}
+function receiptGroup(receipt) {
+  return (
+    receipt.paymentGroupId
+      ? state.receipts.filter(
+          (r) => r.paymentGroupId === receipt.paymentGroupId,
+        )
+      : [receipt]
+  ).sort((a, b) =>
+    a.receiptNumber.localeCompare(b.receiptNumber, undefined, {
+      numeric: true,
+    }),
+  );
+}
+function paymentsTable(patientId = "") {
+  const seen = new Set(),
+    entries = [];
+  for (const receipt of state.receipts.filter(
+    (r) => !patientId || r.patientId === patientId,
+  )) {
+    const key = receipt.paymentGroupId || receipt.receiptId;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const group = receiptGroup(receipt);
+    entries.push({
+      ...group[0],
+      type: "Payment",
+      amount: group.reduce((sum, r) => sum + Number(r.amount), 0),
+      method: [...new Set(group.map((r) => r.method))].join(" + "),
+      reference: group
+        .map((r) => (r.reference ? `${r.method}: ${r.reference}` : ""))
+        .filter(Boolean)
+        .join(" · "),
+      split: group.length > 1,
+    });
+  }
+  entries.push(
+    ...state.refunds
+      .filter((r) => !patientId || r.patientId === patientId)
+      .map((r) => ({ ...r, type: "Refund" })),
+  );
+  entries.sort((a, b) => toDate(b.createdAt) - toDate(a.createdAt));
+  if (!entries.length)
+    return empty(
+      "No payments recorded",
+      "Receipts and refunds will appear here.",
+      "",
+      "rupee",
+    );
+  return `<div class="table-wrap"><table><thead><tr><th>Receipt / type</th><th>Patient</th><th>Date</th><th>Method / reference</th><th class="right">Amount</th><th></th></tr></thead><tbody>${entries.map((r) => `<tr><td>${esc(r.receiptNumber || "Refund")} ${pill(r.split ? "Split payment" : r.type)}</td><td>${patientName(patient(r.patientId))}</td><td>${esc(stamp(r.createdAt))}</td><td>${esc(r.method || r.reason)}${r.reference ? `<p class="muted small">${esc(r.reference)}</p>` : ""}</td><td class="right mono">${r.type === "Refund" ? "−" : ""}${money(r.amount)}</td><td class="right">${r.receiptId ? button("Receipt", "receipt-view", r.receiptId, "small ghost", "print") : ""}</td></tr>`).join("")}</tbody></table></div>`;
+}
+function accountPage(id) {
+  const p = patient(id);
+  if (!p)
+    return layout(
+      empty(
+        "Account not found",
+        "Choose a patient in this clinic.",
+        '<a class="btn" href="#/billing/accounts">Back to accounts</a>',
+      ),
+      "billing",
+    );
+  const b = balance(id),
+    bills = state.invoices.filter((i) => i.patientId === id);
+  const nextBill = [...bills]
+    .filter((i) => i.status !== "Cancelled")
+    .map((i) => ({ invoice: i, n: nextAppointmentInfo(i) }))
+    .filter(
+      ({ n }) =>
+        n &&
+        n.date >= localDate() &&
+        !["Cancelled", "No show", "Completed"].includes(n.status),
+    )
+    .sort((a, b) => a.n.date.localeCompare(b.n.date))[0]?.invoice;
+  layout(
+    `<div class="breadcrumb"><a href="#/billing/accounts">Accounts</a>${icon("chevron", 11)}<span>${esc(p.name)}</span></div>${heading(`${p.name} · Account`, `${p.mrn} · ${p.phone}`, canManage("billing") ? button("Record advance", "advance-new", id, "", "plus") + button("Create bill", "invoice-new", id, "primary", "plus") : "")}<div class="stats account-summary">${stat("Total billed", money(b.billed), "Issued bills only", "billing")}${stat("Collected", money(b.received), "Payments less refunds", "check")}${stat("Pending balance", money(b.due), "Still owed on issued bills", "rupee", Number(b.due) > 0)}${stat("Advance available", money(b.advance), "Available for the next bill", "patients")}</div>${nextBill ? nextAppointmentSummary(nextBill) : ""}${Number(b.billable) > 0 ? `<div class="info-box mb">${money(b.billable)} of saved items can be included when you choose Create bill.</div>` : ""}<section class="card mb"><div class="card-head"><h2>Patient bills</h2>${pill(accountStatus(b))}</div>${invoiceTable(bills, false)}<div class="table-footer">Drafts and cancelled bills do not add to the pending balance.</div></section><section class="card"><div class="card-head"><h2>Payments & receipts</h2>${owner() && Number(b.advance) > 0 ? button("Refund advance", "refund", id, "small") : ""}</div>${paymentsTable(id)}</section><div class="row mt"><a class="text-btn" href="#/patients/${id}/billing">Open patient workspace ${icon("chevron", 12)}</a></div>`,
+    "billing",
+  );
+}
+function accountInvoiceForm(id) {
+  startBill(id, true);
 }
 function patientPage(id, tab = "profile") {
   const p = patient(id);
@@ -572,7 +789,7 @@ function patientPage(id, tab = "profile") {
       .sort((a, b) => toDate(a.startsAt) - toDate(b.startsAt))[0];
     body = `<div class="grid-main"><section class="card"><div class="card-head"><h2>Patient details</h2>${canManage("patients") ? button("Edit details", "patient-edit", id, "small ghost", "edit") : ""}</div><div class="card-body"><dl class="detail-grid"><div class="detail"><dt>Full name</dt><dd>${esc(p.name)}</dd></div><div class="detail"><dt>Patient ID</dt><dd>${esc(p.mrn)}</dd></div><div class="detail"><dt>Date of birth</dt><dd>${esc(day(p.birthDate))} · ${esc(age(p.birthDate))}</dd></div><div class="detail"><dt>Sex</dt><dd>${esc(p.sex)}</dd></div><div class="detail"><dt>Phone number</dt><dd>${esc(p.phone)}</dd></div><div class="detail"><dt>Registered on</dt><dd>${esc(day(p.createdAt))}</dd></div><div class="detail"><dt>Address</dt><dd>${esc(p.address || "Not recorded")}</dd></div></dl></div></section><div class="stack">${canView("appointments") ? `<section class="card"><div class="card-head"><h2>Next appointment</h2>${icon("calendar", 16)}</div><div class="card-body">${next ? `<div class="strong">${esc(day(next.startsAt))} · ${esc(time(next.startsAt))}</div><p class="muted small mt">${esc(memberName(next.doctorUserId))}</p><div class="mt">${pill(next.status)}</div>` : `<p class="muted small mb">No upcoming appointment.</p>${canManage("appointments") ? button("Book appointment", "book", id, "small primary", "plus") : ""}`}</div></section>` : ""}<div class="info-box">${icon("shield", 15)} One patient record connects appointments, consultation history and billing.</div></div></div>`;
   } else if (tab === "appointments")
-    body = `<section class="card"><div class="card-head"><h2>Appointment history</h2>${canManage("appointments") ? button("Book appointment", "book", id, "small primary", "plus") : ""}</div>${appointmentTable(state.appointments.filter((a) => a.patientId === id))}</section>`;
+    body = `<section class="card"><div class="card-head"><h2>Appointment history</h2>${canManage("appointments") ? button("Book appointment", "book", id, "small primary", "plus") : ""}</div>${appointmentTable([...state.appointments, ...(state.followUps || [])].filter((a) => a.patientId === id))}</section>`;
   else if (tab === "history")
     body = visits.length
       ? `<div class="timeline">${[...visits]
@@ -581,9 +798,9 @@ function patientPage(id, tab = "profile") {
           .join("")}</div>`
       : `<section class="card">${empty("A care history starts with a visit", "Book an appointment, then choose Start visit on the appointment date. Completed consultations appear here.", canManage("appointments") ? button("Book appointment", "book", id, "primary", "plus") : canView("appointments") ? `<a class="btn primary" href="#/appointments">Open appointments</a>` : "", "history")}</section>`;
   else if (tab === "billing")
-    body = `<section class="card mb"><div class="card-head"><h2>Patient bills</h2>${canManage("billing") ? button("Create bill", "invoice-new", id, "small primary", "plus") : ""}</div>${invoiceTable(bills, false)}</section><section class="card"><div class="card-head"><h2>Receipts & refunds</h2><div class="row">${owner() && Number(b.advance) > 0 ? button("Refund advance", "refund", id, "small") : ""}${canManage("billing") ? button("Record advance", "advance-new", id, "small", "plus") : ""}</div></div><div class="card-body">${ledger(id)}</div></section>`;
+    body = `<section class="card mb"><div class="card-head"><h2>Patient bills</h2><div class="row"><a class="btn small" href="#/billing/accounts/${id}">Open account</a>${canManage("billing") ? button("Create bill", "invoice-new", id, "small primary", "plus") : ""}</div></div>${invoiceTable(bills, false)}</section><section class="card"><div class="card-head"><h2>Receipts & refunds</h2><div class="row">${owner() && Number(b.advance) > 0 ? button("Refund advance", "refund", id, "small") : ""}${canManage("billing") ? button("Record advance", "advance-new", id, "small", "plus") : ""}</div></div><div class="card-body">${ledger(id)}</div></section>`;
   layout(
-    `<div class="breadcrumb"><a href="#/patients">Patients</a>${icon("chevron", 11)}<span>${esc(p.name)}</span></div><section class="patient-hero">${avatar(p.name, "large")}<div><h1>${esc(p.name)}</h1><div class="meta"><span>${esc(age(p.birthDate))}, ${esc(p.sex)}</span><span>${esc(p.mrn)}</span><span>${esc(p.phone)}</span></div></div><div class="actions">${canManage("billing") ? button("Create bill", "invoice-new", id, "", "billing") : ""}${canManage("appointments") ? button("Book appointment", "book", id, "primary", "plus") : ""}</div></section>${canBilling() ? `<div class="patient-summary"><div><div class="summary-label">Amount due</div><div class="summary-value">${money(b.due)}</div></div><div><div class="summary-label">Advance available</div><div class="summary-value">${money(b.advance)}</div></div><div><div class="summary-label">Total billed</div><div class="summary-value">${money(b.billed)}</div></div><div><div class="summary-label">Net payments</div><div class="summary-value">${money(b.received)}</div></div><div class="status-note">${Number(b.due) > 0 ? "An outstanding balance is carried forward." : "The patient account is up to date."}</div></div>` : ""}<div class="tabs" role="tablist">${tabs.map(([t, l]) => `<a role="tab" aria-selected="${t === tab}" href="#/patients/${id}/${t}" class="tab ${t === tab ? "active" : ""}">${l}</a>`).join("")}</div>${body}`,
+    `<div class="breadcrumb"><a href="#/patients">Patients</a>${icon("chevron", 11)}<span>${esc(p.name)}</span></div><section class="patient-hero">${avatar(p.name, "large")}<div><h1>${esc(p.name)}</h1><div class="meta"><span>${esc(age(p.birthDate))}, ${esc(p.sex)}</span><span>${esc(p.mrn)}</span><span>${esc(p.phone)}</span></div></div><div class="actions">${canManage("billing") ? button("Create bill", "invoice-new", id, "", "billing") : ""}${canManage("appointments") ? button("Book appointment", "book", id, "primary", "plus") : ""}</div></section>${canBilling() ? `<div class="patient-summary"><div><div class="summary-label">Amount due</div><div class="summary-value">${money(b.due)}</div></div><div><div class="summary-label">Advance available</div><div class="summary-value">${money(b.advance)}</div></div><div><div class="summary-label">Total billed</div><div class="summary-value">${money(b.billed)}</div></div><div><div class="summary-label">Net payments</div><div class="summary-value">${money(b.received)}</div></div><div class="status-note">${Number(b.due) > 0 ? "An outstanding balance is carried forward." : Number(b.billable) > 0 ? "Unbilled charges are waiting in the patient account." : "The patient account is up to date."}</div></div>` : ""}<div class="tabs" role="tablist">${tabs.map(([t, l]) => `<a role="tab" aria-selected="${t === tab}" href="#/patients/${id}/${t}" class="tab ${t === tab ? "active" : ""}">${l}</a>`).join("")}</div>${body}`,
     "patients",
   );
 }
@@ -647,10 +864,103 @@ const weekdays = [
   "Saturday",
   "Sunday",
 ];
+function cataloguePage(kind = "service") {
+  const medicine = kind === "medicine",
+    module = medicine ? "medicines" : "services";
+  const records = [...(state[module] || [])].sort((a, b) =>
+    a.name.localeCompare(b.name),
+  );
+  const manage = canManage(medicine ? "medicines" : "treatments"),
+    noun = medicine ? "medicine" : "treatment";
+  const rows = records
+    .map(
+      (record) =>
+        `<tr><td><strong>${esc(record.name)}</strong>${record.description ? `<p class="muted small">${esc(record.description)}</p>` : ""}</td><td>${esc(record.unit || (medicine ? "tablet" : "procedure"))}</td><td class="right mono">${money(record.unitPrice)}</td><td>${pill(record.active === "Y" ? "Active" : "Archived")}</td>${manage ? `<td class="right"><div class="row justify-end">${button("Edit", medicine ? "medicine-edit" : "service-edit", record.serviceId, "small ghost", "edit")}${button(record.active === "Y" ? "Archive" : "Reactivate", medicine ? "medicine-status" : "service-status", record.serviceId, "small ghost")}</div></td>` : ""}</tr>`,
+    )
+    .join("");
+  layout(
+    `${heading(medicine ? "Medicines" : "Treatments", medicine ? "Add medicines, choose their units and set billing rates." : "Add treatments and services, choose their units and set billing rates.")}<section class="card catalogue-card" id="${module}-prices"><div class="card-head"><h2>${medicine ? "Medicine list" : "Treatment list"}</h2>${manage ? button(`Add ${noun}`, medicine ? "medicine-new" : "service-new", "", "small primary", "plus") : ""}</div>${records.length ? `<div class="table-wrap"><table><thead><tr><th>${medicine ? "Medicine" : "Treatment"}</th><th>Unit</th><th class="right">Rate (₹)</th><th>Status</th>${manage ? '<th class="right">Actions</th>' : ""}</tr></thead><tbody>${rows}</tbody></table></div>` : empty(`No ${medicine ? "medicines" : "treatments"} added`, manage ? `Add a ${noun} name, unit and rate once, then select it when creating a bill.` : `Ask your clinic owner to add ${medicine ? "medicines" : "treatments"} or give you Manage access.`, manage ? button(`Add first ${noun}`, medicine ? "medicine-new" : "service-new", "", "primary", "plus") : "", medicine ? "medicine" : "clinic")}<div class="table-footer"><span>${records.length} ${medicine ? "medicine" : "treatment"}${records.length === 1 ? "" : "s"}</span><span>Changes apply to new bills. Existing bills retain their saved units and prices.</span></div></section>`,
+    medicine ? "medicines" : "treatments",
+  );
+}
+function serviceUnitOptions(current) {
+  const units = new Map([
+    ["procedure", "Procedure"],
+    ["tooth", "Tooth"],
+    ["surface", "Surface"],
+    ["root", "Root"],
+    ["canal", "Canal"],
+    ["quadrant", "Quadrant"],
+    ["arch", "Arch"],
+    ["jaw", "Jaw"],
+    ["sitting", "Sitting"],
+    ["session", "Session"],
+    ["visit", "Visit"],
+    ["consultation", "Consultation"],
+    ["test", "Test"],
+    ["scan", "Scan"],
+    ["x-ray", "X-ray"],
+    ["day", "Day"],
+    ["hour", "Hour"],
+    ["minute", "Minute"],
+    ["item", "Item"],
+    ["pcs", "Pieces (pcs)"],
+    ["pair", "Pair"],
+    ["set", "Set"],
+    ["pack", "Pack"],
+    ["box", "Box"],
+    ["bottle", "Bottle"],
+    ["strip", "Strip"],
+    ["tablet", "Tablet"],
+    ["capsule", "Capsule"],
+    ["dose", "Dose"],
+    ["ml", "Millilitre (ml)"],
+    ["l", "Litre (l)"],
+    ["mg", "Milligram (mg)"],
+    ["g", "Gram (g)"],
+    ["kg", "Kilogram (kg)"],
+  ]);
+  for (const unit of [
+    current,
+    ...[...(state.services || []), ...(state.medicines || [])].map(
+      (service) => service.unit,
+    ),
+  ]) {
+    if (unit && !units.has(unit)) units.set(unit, unit);
+  }
+  return [...units].sort((a, b) => a[1].localeCompare(b[1]));
+}
+function serviceForm(id = "", kind = "service") {
+  const medicine = kind === "medicine",
+    module = medicine ? "medicines" : "services";
+  if (!canManage(medicine ? "medicines" : "treatments")) return;
+  const service = (state[module] || []).find((item) => item.serviceId === id);
+  if (id && !service) return;
+  const noun = medicine ? "medicine" : "treatment",
+    defaultUnit = medicine ? "tablet" : "procedure";
+  simpleAction(
+    service ? `Edit ${noun}` : `Add ${noun}`,
+    medicine
+      ? "Set the medicine name, billing unit and rate."
+      : "Set the treatment name, billing unit and rate.",
+    `<div class="form-stack">${field(medicine ? "Medicine name" : "Treatment name", "name", service?.name || "", "text", 'required maxlength="200"')}${area(medicine ? "Strength / details · optional" : "Description · optional", "description", service?.description || "", 'maxlength="2000"')}${select("Unit", "unit", serviceUnitOptions(service?.unit), service?.unit || defaultUnit, "required")}${field("Rate per unit (₹)", "unitPrice", service ? Number(service.unitPrice) : "", "number", 'required min="0" max="99999999" step="0.01"')}${select(
+      "Status",
+      "active",
+      [
+        ["Y", "Active"],
+        ["N", "Archived"],
+      ],
+      service?.active || "Y",
+    )}<div class="info-box">Only active items can be added to new bills. Updating or archiving an item leaves existing bills unchanged.</div></div>`,
+    service ? `Save ${noun}` : `Add ${noun}`,
+    medicine ? "medicine.save" : "service.save",
+    service ? { serviceId: id } : {},
+  );
+}
 function settingsPage() {
   if (!owner()) return go("overview");
   layout(
-    `${heading("Clinic settings", "A little setup keeps the rest of your day simple.")}<div class="settings-grid"><section class="card"><div class="card-head"><h2>Clinic details</h2>${button("Edit", "clinic-edit", "", "small ghost", "edit")}</div><div class="card-body"><h2>${esc(state.clinic.name)}</h2><p class="muted small mt">${esc(state.clinic.phone || "Add your clinic phone number")}</p><p class="muted small mt">${esc(clinicAddress() || "Add an address to appear on bills")}</p>${state.clinic.clinicType ? `<p class="muted small mt">${esc(state.clinic.clinicType)}</p>` : ""}${state.clinic.gstNumber ? `<p class="muted small mt">GSTIN: ${esc(state.clinic.gstNumber)}</p>` : ""}${state.clinic.description ? `<p class="muted small mt">${esc(state.clinic.description)}</p>` : ""}<div class="info-box mt">Currency: INR (₹). Times follow Asia/Kolkata on the server. Enter your actual clinic details and service prices before using real bills.</div></div></section><section class="card"><div class="card-head"><h2>Your team</h2>${button("Add staff", "staff-new", "", "small primary", "plus")}</div><div class="card-body"><p class="muted small mb">The owner always has full access. Choose module permissions for each staff member.</p>${state.members.map((m) => `<div class="quick-action">${avatar(m.displayName, "tiny")}<div><strong>${esc(m.displayName)}</strong><small>${esc(roleLabel(m.role))}</small></div><span class="spacer"></span>${m.role !== "OWNER" ? `<div class="team-actions">${button("Edit access", "staff-access", m.userId, "small", "shield")}${button("Disable", "staff-disable", m.userId, "small ghost")}</div>` : `<span class="pill green">Full access</span>`}</div>`).join("")}</div></section><section class="card"><div class="card-head"><h2>Doctor availability</h2>${button("Add hours", "schedule-new", "", "small primary", "plus")}</div><div class="card-body">${
+    `${heading("Clinic settings", "A little setup keeps the rest of your day simple.")}<div class="settings-grid"><section class="card"><div class="card-head"><h2>Clinic details</h2>${button("Edit", "clinic-edit", "", "small ghost", "edit")}</div><div class="card-body"><h2>${esc(state.clinic.name)}</h2><p class="muted small mt">${esc(state.clinic.phone || "Add your clinic phone number")}</p><p class="muted small mt">${esc(clinicAddress() || "Add an address to appear on bills")}</p>${state.clinic.clinicType ? `<p class="muted small mt">${esc(state.clinic.clinicType)}</p>` : ""}${state.clinic.gstNumber ? `<p class="muted small mt">GSTIN: ${esc(state.clinic.gstNumber)}</p>` : ""}${state.clinic.description ? `<p class="muted small mt">${esc(state.clinic.description)}</p>` : ""}<div class="info-box mt">Currency: INR (₹). Times follow Asia/Kolkata on the server. Manage treatment and medicine prices in Treatments and Medicines.</div></div></section><section class="card"><div class="card-head"><h2>Your team</h2>${button("Add staff", "staff-new", "", "small primary", "plus")}</div><div class="card-body"><p class="muted small mb">The owner always has full access. Choose module permissions for each staff member.</p>${state.members.map((m) => `<div class="quick-action">${avatar(m.displayName, "tiny")}<div><strong>${esc(m.displayName)}</strong><small>${esc(roleLabel(m.role))}</small></div><span class="spacer"></span>${m.role !== "OWNER" ? `<div class="team-actions">${button("Edit access", "staff-access", m.userId, "small", "shield")}${button("Disable", "staff-disable", m.userId, "small ghost")}</div>` : `<span class="pill green">Full access</span>`}</div>`).join("")}</div></section><section class="card"><div class="card-head"><h2>Doctor availability</h2>${button("Add hours", "schedule-new", "", "small primary", "plus")}</div><div class="card-body">${
       state.schedules.length
         ? state.schedules
             .sort((a, b) => a.weekday - b.weekday)
@@ -686,7 +996,7 @@ function render() {
   }
   if (state.mode === "platform")
     return platformPage(route()[0] === "tenants" ? "tenants" : "platform");
-  const [page = homePage(), id, tab] = route();
+  const [page = homePage(), id, tab, detail] = route();
   const requested = page === "history" ? "clinical" : page;
   if (
     (page === "settings" && !owner()) ||
@@ -720,8 +1030,10 @@ function render() {
   else if (page === "patients") patientsPage();
   else if (page === "history" && canClinical()) patientsPage(true);
   else if (page === "appointments") appointmentsPage();
-  else if (page === "billing") billingPage();
+  else if (page === "billing") billingPage(id || "invoices", tab, detail);
   else if (page === "settings") settingsPage();
+  else if (page === "treatments") cataloguePage();
+  else if (page === "medicines") cataloguePage("medicine");
   else if (page === "overview") overview();
   else go(homePage());
 }
@@ -804,7 +1116,7 @@ function patientForm(id) {
     },
   );
 }
-function appointmentForm(patientId = "", appointmentId = "") {
+function appointmentForm(patientId = "", appointmentId = "", followUp = null) {
   if (!state.patients.length) {
     return canManage("patients")
       ? patientForm()
@@ -817,15 +1129,16 @@ function appointmentForm(patientId = "", appointmentId = "") {
   const min = localDate();
   const selectedDate = a
     ? localDate(toDate(a.startsAt))
-    : appointmentDate || min;
-  const selectedDoctor = a?.doctorUserId || doctors()[0]?.userId || "";
+    : followUp?.date || appointmentDate || min;
+  const selectedDoctor =
+    a?.doctorUserId || followUp?.doctorUserId || doctors()[0]?.userId || "";
   const body = `<div class="form-stack">${select("Patient", "patientId", [["", "Select patient"], ...state.patients.map((p) => [p.patientId, `${p.name} · ${p.mrn} · ${p.phone}`])], pId, "required")}${select(
     "Doctor",
     "doctorUserId",
     doctors().map((d) => [d.userId, d.displayName]),
     selectedDoctor,
     'required id="booking-doctor"',
-  )}${field("Appointment date", "date", selectedDate, "date", `required min="${min}" id="booking-date"`)}<label>Available time<select name="slot" id="booking-slot" required></select></label><div class="schedule-hint" id="booking-hint"></div>${area("Reason for appointment · optional", "reason", a?.reason, 'maxlength="500"')}</div>`;
+  )}${field("Appointment date", "date", selectedDate, "date", `required min="${min}" id="booking-date"`)}<label>Available time<select name="slot" id="booking-slot" required></select></label><div class="schedule-hint" id="booking-hint"></div>${area("Reason for appointment · optional", "reason", a?.reason || followUp?.reason, 'maxlength="500"')}</div>`;
   drawer(
     a ? "Reschedule appointment" : "Book appointment",
     "Choose a patient, doctor and an available time.",
@@ -838,6 +1151,7 @@ function appointmentForm(patientId = "", appointmentId = "") {
         startsAt: `${data.date}T${data.slot}`,
         reason: data.reason,
         ...(a ? { appointmentId: a.appointmentId } : {}),
+        ...(followUp ? { followUpId: followUp.followUpId } : {}),
       };
       await mutate(
         a ? "appointment.reschedule" : "appointment.book",
@@ -935,7 +1249,370 @@ function patientSelect(id = "") {
     "required",
   );
 }
-function invoiceForm(id = "") {
+function paymentRow(row, index, label) {
+  const suffix = index ? ` ${index + 1}` : "";
+  return `<div class="payment-entry">${field(label + suffix, "paymentAmount", row.amount ?? "", "number", 'min="0" max="99999999" step="0.01" placeholder="0.00" data-payment-amount')}${select("Payment method" + suffix, "paymentMethod", ["Cash", "UPI", "Card", "Bank transfer"], row.method || "Cash", "data-payment-method")}${field("Reference · optional" + suffix, "paymentReference", row.reference || "", "text", 'maxlength="200" data-payment-reference')}${index ? button("Remove method", "payment-row-remove", "", "small ghost") : ""}</div>`;
+}
+function paymentEditor(rows, label) {
+  return `<div class="payment-editor" data-amount-label="${esc(label)}"><div class="payment-list">${rows.map((row, index) => paymentRow(row, index, label)).join("")}</div>${button("Split payment", "payment-row-add", "", "small", "plus")}</div>`;
+}
+function readPayments(scope) {
+  return $$(".payment-entry", scope).map((row) => ({
+    amount: $("[data-payment-amount]", row).value || "0",
+    method: $("[data-payment-method]", row).value,
+    reference: $("[data-payment-reference]", row).value,
+  }));
+}
+function updatePaymentTotal() {
+  const output = $("#payment-total");
+  if (output)
+    output.textContent = money(
+      readPayments($("#drawer-form")).reduce(
+        (sum, row) => sum + Math.max(0, Number(row.amount) || 0),
+        0,
+      ),
+    );
+}
+function plannedPayments(invoice) {
+  if (!invoice.draftPaymentsJson) return [];
+  try {
+    const rows = JSON.parse(invoice.draftPaymentsJson);
+    return Array.isArray(rows) ? rows : [];
+  } catch {
+    return [];
+  }
+}
+function nextAppointmentInfo(invoice) {
+  try {
+    const note = JSON.parse(invoice.nextAppointmentJson || "null");
+    if (!note?.date) return null;
+    const booking = (state.appointments || []).find(
+      (a) => a.appointmentId === invoice.nextAppointmentId,
+    );
+    if (booking)
+      return {
+        ...note,
+        date: localDate(toDate(booking.startsAt)),
+        time: toDate(booking.startsAt).toLocaleTimeString("en-GB", {
+          timeZone: CLINIC_TZ,
+          hour: "2-digit",
+          minute: "2-digit",
+        }),
+        doctorName: memberName(booking.doctorUserId),
+        status: booking.status,
+      };
+    return note;
+  } catch {
+    return null;
+  }
+}
+function nextAppointmentSummary(invoice) {
+  const n = nextAppointmentInfo(invoice);
+  if (!n) return "";
+  return `<div class="info-box mt mb next-appointment-summary"><div><strong>Next appointment</strong><p class="mt">${esc(day(n.date + "T12:00:00+05:30"))}${n.time ? ` · ${esc(time(n.date + "T" + n.time + ":00+05:30"))}` : ""}${n.doctorName ? ` · ${esc(n.doctorName)}` : ""}</p><p class="small mt">${esc(n.booked ? n.status || "Booked" : "Date noted; time not booked.")}${n.reason ? ` · ${esc(n.reason)}` : ""}</p></div></div>`;
+}
+function nextAppointmentSlots(date, doctorId, patientId) {
+  if (!date || !doctorId) return [];
+  const weekday = new Date(date + "T12:00:00+05:30").getUTCDay() || 7;
+  const schedule = (state.schedules || []).find(
+    (s) => s.doctorUserId === doctorId && Number(s.weekday) === weekday,
+  );
+  if (!schedule) return [];
+  const minutes = (value) => {
+    const [h, m] = value.split(":").map(Number);
+    return h * 60 + m;
+  };
+  const options = [];
+  for (
+    let m = minutes(schedule.opensAt);
+    m + Number(schedule.slotMinutes) <= minutes(schedule.closesAt);
+    m += Number(schedule.slotMinutes)
+  ) {
+    const slot =
+      String(Math.floor(m / 60)).padStart(2, "0") +
+      ":" +
+      String(m % 60).padStart(2, "0");
+    const start = new Date(date + "T" + slot + ":00+05:30"),
+      end = new Date(+start + Number(schedule.slotMinutes) * 60000);
+    const occupied = (state.appointments || []).some(
+      (a) =>
+        (a.doctorUserId === doctorId || a.patientId === patientId) &&
+        !["Cancelled", "No show"].includes(a.status) &&
+        toDate(a.startsAt) < end &&
+        toDate(a.endsAt) > start,
+    );
+    if (!occupied && start > new Date()) options.push([slot, time(start)]);
+  }
+  return options;
+}
+function nextAppointmentEditor(n = {}, patientId) {
+  const existing = canView("appointments")
+    ? (state.appointments || [])
+        .filter(
+          (a) =>
+            a.patientId === patientId &&
+            ["Booked", "Checked in"].includes(a.status) &&
+            toDate(a.startsAt) >= new Date(),
+        )
+        .sort((a, b) => toDate(a.startsAt) - toDate(b.startsAt))
+    : [];
+  const slots = nextAppointmentSlots(n.date, n.doctorUserId, patientId);
+  // Preserve a reviewed selection through refresh; the server rejects a newly occupied slot.
+  if (n.time && !slots.some(([slot]) => slot === n.time))
+    slots.push([n.time, n.time + " · unavailable; choose another"]);
+  const existingOptions = existing.map((a) => [
+    a.appointmentId,
+    stamp(a.startsAt) + " · " + memberName(a.doctorUserId),
+  ]);
+  if (
+    n.appointmentId &&
+    !existingOptions.some(([id]) => id === n.appointmentId)
+  )
+    existingOptions.push([
+      n.appointmentId,
+      "Appointment unavailable; choose another",
+    ]);
+  return `<section class="card"><div class="card-head"><h2>Next appointment</h2><label class="advance-option"><input type="checkbox" name="nextEnabled" ${n.enabled ? "checked" : ""}> Add next appointment</label></div>${n.enabled ? `<div class="card-body form-grid">${existing.length ? `<div class="full">${select("Existing appointment", "nextExisting", [["", "Choose date / book new"], ...existingOptions], n.appointmentId)}</div>` : ""}${!n.appointmentId ? `${field("Next appointment date", "nextDate", n.date, "date", `required min="${localDate()}"`)}${canManage("appointments") ? `${select("Next appointment dentist", "nextDoctor", [["", "Select dentist (optional)"], ...doctors().map((d) => [d.userId, d.displayName])], n.doctorUserId)}${select("Next appointment time", "nextTime", [["", "Time not set · note date"], ...slots], n.time)}<p class="muted small">Choose a dentist and available time to book. If no slots appear, save a date note or check dentist availability in Clinic settings.</p>` : `<p class="muted small">This records a date note. Booking a time requires Appointment Manage access.</p>`}` : ""}<div class="full">${area("Next appointment note · optional", "nextReason", n.reason, 'maxlength="500"')}</div><p class="muted small full">Date-only follow-ups appear in Appointments as Time not set. Saving a draft also books a selected time.</p></div>` : ""}</section>`;
+}
+function startBill(id = "", includeCharges = false) {
+  if (!canManage("billing")) return;
+  billDraft = {
+    patientId: id,
+    dueDate: "",
+    paymentAmount: "",
+    paymentMethod: "Cash",
+    paymentReference: "",
+    useAdvance: true,
+    chargeIds: includeCharges
+      ? (state.charges || [])
+          .filter((c) => c.patientId === id && c.status === "Billable")
+          .map((c) => c.chargeId)
+          .slice(0, 30)
+      : [],
+    lines: [],
+    key: crypto.randomUUID(),
+    dirty: false,
+  };
+  if (!billDraft.chargeIds.length)
+    billDraft.lines.push({
+      description: "",
+      quantity: "1",
+      unit: "item",
+      unitPrice: "",
+    });
+  go("billing/invoices/new");
+}
+function readBillLines() {
+  return $$(".bill-line.item").map((row) => ({
+    serviceId: $("[name=serviceId]", row).value || undefined,
+    description: $("[name=description]", row).value,
+    quantity: $("[name=quantity]", row).value,
+    unit: $("[name=unit]", row).value,
+    unitPrice: $("[name=unitPrice]", row).value,
+    ...($("[name=serviceId]", row).value &&
+    row.dataset.catalogueUnitPrice !== undefined
+      ? { catalogueUnitPrice: row.dataset.catalogueUnitPrice }
+      : {}),
+  }));
+}
+function captureBillDraft(dirty = true) {
+  const form = $("#bill-form");
+  if (!form || !billDraft) return;
+  const data = Object.fromEntries(new FormData(form));
+  for (const key of [
+    "patientId",
+    "dueDate",
+    "paymentAmount",
+    "paymentMethod",
+    "paymentReference",
+  ])
+    billDraft[key] = data[key] || "";
+  const previousNext = billDraft.nextAppointment || {};
+  billDraft.nextAppointment = {
+    enabled: Boolean(form.querySelector('[name="nextEnabled"]:checked')),
+    appointmentId: data.nextExisting || "",
+    date: data.nextDate ?? previousNext.date ?? "",
+    doctorUserId: data.nextDoctor ?? previousNext.doctorUserId ?? "",
+    time: data.nextTime ?? previousNext.time ?? "",
+    reason: data.nextReason ?? previousNext.reason ?? "",
+  };
+  billDraft.payments = readPayments(form);
+  billDraft.useAdvance = Boolean(
+    form.querySelector('[name="useAdvance"]:checked'),
+  );
+  billDraft.lines = readBillLines();
+  billDraft.chargeIds = $$('[name="chargeIds"]:checked', form).map(
+    (input) => input.value,
+  );
+  if (dirty) billDraft.dirty = true;
+}
+function billEditor() {
+  if (!canManage("billing"))
+    return layout(
+      empty(
+        "Billing access restricted",
+        "Ask the owner for billing Manage access.",
+      ),
+      "billing",
+    );
+  if (!billDraft) {
+    billDraft = {
+      patientId: "",
+      dueDate: "",
+      paymentAmount: "",
+      paymentMethod: "Cash",
+      paymentReference: "",
+      useAdvance: true,
+      chargeIds: [],
+      lines: [{ description: "", quantity: "1", unit: "item", unitPrice: "" }],
+      key: crypto.randomUUID(),
+      dirty: false,
+    };
+  }
+  if (!state.patients.length)
+    return layout(
+      `${heading("Create bill", "Register the patient before creating their first bill.")}<section class="card">${empty("No patients registered", "A patient record connects the bill and their account.", canManage("patients") ? button("Register patient", "patient-new", "", "primary", "plus") : '<a class="btn" href="#/billing/invoices">Back to invoices</a>')}</section>`,
+      "billing",
+    );
+  const d = billDraft,
+    b = balance(d.patientId),
+    selected = new Set(d.chargeIds);
+  const charges = (state.charges || []).filter(
+    (c) =>
+      c.patientId === d.patientId &&
+      (c.status === "Billable" || selected.has(c.chargeId)),
+  );
+  layout(
+    `<div class="breadcrumb"><a href="#/billing/invoices">Invoices</a>${icon("chevron", 11)}<span>Create bill</span></div>${heading("Create bill", "Add items and enter any payment received. Save once to finish.")}<form id="bill-form" class="bill-compose"><div id="bill-error" class="full"></div><div class="bill-compose-main"><section class="card"><div class="card-head"><h2>Patient</h2></div><div class="card-body form-grid">${patientSelect(d.patientId)}${field("Due date · optional", "dueDate", d.dueDate, "date")}${d.patientId ? `<div class="info-box full">Current balance: <strong>${money(b.due)}</strong> · Available advance: <strong>${money(b.advance)}</strong></div>` : ""}</div></section><section class="card"><div class="card-head"><h2>Treatments & medicines</h2>${button("Add item", "line-add", "", "small", "plus")}</div><div class="card-body">${charges.length ? `<div class="saved-bill-items"><p class="muted small mb">Saved items to include</p><div class="charge-picker">${charges.map((c) => `<label><input type="checkbox" name="chargeIds" value="${esc(c.chargeId)}" ${selected.has(c.chargeId) ? "checked" : ""}><span><strong>${esc(c.description)}</strong><small>${esc(Number(c.quantity))} ${esc(c.unit)} × ${money(c.unitPrice)}${c.status !== "Billable" ? " · Already invoiced; uncheck this item" : ""}</small></span><strong>${money(c.amount)}</strong></label>`).join("")}</div></div>` : ""}<div class="bill-line header"><span>Description</span><span>Qty</span><span>Unit</span><span>Rate (₹)</span><span></span></div><div id="bill-lines"></div><p class="muted small mt">Saved rates fill automatically. Edit Rate (₹) for this bill; saved prices stay unchanged.</p></div></section>${nextAppointmentEditor(d.nextAppointment, d.patientId)}</div><aside class="bill-compose-summary"><section class="card"><div class="card-head"><h2>Payment & total</h2></div><div class="card-body form-stack">${paymentEditor(d.payments || [{ amount: d.paymentAmount, method: d.paymentMethod, reference: d.paymentReference }], "Amount received now (₹)")}${Number(b.advance) > 0 ? `<label class="advance-option"><input type="checkbox" name="useAdvance" ${d.useAdvance ? "checked" : ""}><span>Use available advance (${money(b.advance)})</span></label>` : ""}<dl class="checkout-totals"><div><dt>Bill total</dt><dd id="draft-total">${money(0)}</dd></div><div><dt>Advance used</dt><dd id="bill-advance">${money(0)}</dd></div><div><dt>Payment now</dt><dd id="bill-payment">${money(0)}</dd></div><div class="checkout-due"><dt>Balance due</dt><dd id="bill-due">${money(0)}</dd></div></dl><p id="bill-credit" class="muted small"></p><p class="muted small">Leave payment empty for an unpaid bill. Partial payments stay on the patient's account.</p></div></section></aside><footer class="bill-compose-footer"><span class="muted small">Save bill issues the invoice and records any payment together.</span><div class="row">${button("Cancel", "bill-discard")}<button class="btn" type="submit" data-mode="draft" ${billSaving ? "disabled" : ""}>Save draft bill</button><button class="btn primary" type="submit" data-mode="issue" ${billSaving ? "disabled" : ""}>${icon("check", 16)} Save bill</button></div></footer></form>`,
+    "billing",
+  );
+  for (const line of d.lines) addLine(line);
+  updateDraftTotal();
+  const form = $("#bill-form");
+  const changed = (event) => {
+    if (event.target.name === "patientId") {
+      captureBillDraft();
+      billDraft.chargeIds = [];
+      billDraft.nextAppointment = {};
+      billDraft.useAdvance = true;
+      render();
+      return;
+    }
+    captureBillDraft();
+    if (
+      event.type === "change" &&
+      ["nextEnabled", "nextExisting", "nextDate", "nextDoctor"].includes(
+        event.target.name,
+      )
+    ) {
+      if (["nextDate", "nextDoctor"].includes(event.target.name))
+        billDraft.nextAppointment.time = "";
+      render();
+      return;
+    }
+    updateDraftTotal();
+  };
+  form.addEventListener("input", (event) => {
+    if (event.target.name !== "patientId") changed(event);
+  });
+  form.addEventListener("change", changed);
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (billSaving) return;
+    captureBillDraft();
+    const draft = event.submitter?.dataset.mode === "draft";
+    const d = billDraft;
+    billSaving = true;
+    $$('button[type="submit"]', form).forEach(
+      (button) => (button.disabled = true),
+    );
+    $("#bill-error").innerHTML = "";
+    try {
+      const payload = {
+        patientId: d.patientId,
+        dueDate: d.dueDate,
+        ...(d.chargeIds.length ? { chargeIds: d.chargeIds } : {}),
+        ...(d.lines.length ? { lines: d.lines } : {}),
+        ...(d.nextAppointment?.enabled
+          ? {
+              nextAppointment: d.nextAppointment.appointmentId
+                ? {
+                    appointmentId: d.nextAppointment.appointmentId,
+                    reason: d.nextAppointment.reason,
+                  }
+                : {
+                    date: d.nextAppointment.date,
+                    doctorUserId: d.nextAppointment.doctorUserId,
+                    time: d.nextAppointment.time,
+                    reason: d.nextAppointment.reason,
+                  },
+            }
+          : {}),
+        payments: d.payments,
+        useAdvance: d.useAdvance,
+      };
+      const out = await mutate(
+        draft ? "invoice.create" : "invoice.checkout",
+        payload,
+        d.key,
+      );
+      billDraft = null;
+      billSaving = false;
+      go(`billing/invoices/${out.id}`);
+      notify(
+        draft
+          ? "Draft saved. Payments will be recorded when the bill is issued."
+          : "Bill saved. The patient account is updated.",
+      );
+    } catch (error) {
+      billSaving = false;
+      if ($("#bill-error")) {
+        $("#bill-error").innerHTML =
+          `<div class="form-error" role="alert">${esc(error.message)}</div>`;
+        $("#bill-error").scrollIntoView({ block: "center" });
+      } else notify(error.message);
+      $$('button[type="submit"]', $("#bill-form") || form).forEach(
+        (button) => (button.disabled = false),
+      );
+    }
+  });
+}
+function updateBillSummary(totalCents) {
+  const form = $("#bill-form");
+  if (!form) return;
+  const id = $('[name="patientId"]', form).value;
+  const selected = new Set(
+    $$('[name="chargeIds"]:checked', form).map((input) => input.value),
+  );
+  const charges = (state.charges || []).filter(
+    (c) => c.patientId === id && selected.has(c.chargeId),
+  );
+  const toCents = (value) =>
+    BigInt(Math.round(Math.max(0, Number(value) || 0) * 100));
+  const total =
+    totalCents + charges.reduce((sum, c) => sum + toCents(c.amount), 0n);
+  const available = $('[name="useAdvance"]:checked', form)
+    ? toCents(balance(id).advance)
+    : 0n;
+  const used = available < total ? available : total;
+  const payment = readPayments(form).reduce(
+    (sum, row) => sum + toCents(row.amount),
+    0n,
+  );
+  const remaining = total - used - payment;
+  $("#draft-total").textContent = money(Number(total) / 100);
+  $("#bill-advance").textContent = money(Number(used) / 100);
+  $("#bill-payment").textContent = money(Number(payment) / 100);
+  $("#bill-due").textContent = money(
+    Number(remaining > 0n ? remaining : 0n) / 100,
+  );
+  $("#bill-credit").textContent =
+    remaining < 0n
+      ? `${money(Number(-remaining) / 100)} will remain as patient advance.`
+      : "";
+}
+function invoiceForm(id = "", chargeOnly = false) {
+  if (!chargeOnly) return startBill(id, Boolean(id));
   if (!state.patients.length) {
     return canManage("patients")
       ? patientForm()
@@ -944,60 +1621,145 @@ function invoiceForm(id = "") {
         );
   }
   drawer(
-    "Create bill",
-    "Start a draft, review the total, then issue the bill.",
-    `<div class="form-stack">${patientSelect(id)}${field("Due date · optional", "dueDate", "", "date")}<div><div class="section-label">Bill items</div><div class="line-editor"><div class="bill-line header"><span>Description</span><span>Qty</span><span>Rate (₹)</span><span></span></div><div id="bill-lines"></div>${button("Add item", "line-add", "", "small ghost", "plus")}</div></div><div class="between ledger-balance"><span>Draft total</span><strong id="draft-total">${money(0)}</strong></div><div class="info-box">Enter your actual clinic service prices. A draft does not add to dues. Issue the bill after review.</div></div>`,
-    "Save draft bill",
+    chargeOnly ? "Add charges" : "Create bill",
+    chargeOnly
+      ? "Add treatments and medicines to the patient account before invoicing."
+      : "Start a draft, review the total, then issue the bill.",
+    `<div class="form-stack">${chargeOnly && id ? `<div class="info-box">Patient: <strong>${esc(patient(id).name)}</strong> · ${esc(patient(id).mrn)}</div><input type="hidden" name="patientId" value="${esc(id)}">` : patientSelect(id)}${chargeOnly ? "" : field("Due date · optional", "dueDate", "", "date")}<div><div class="section-label">${chargeOnly ? "Account charges" : "Bill items"}</div><p class="muted small mb">Choose a saved treatment or medicine to fill its usual rate, or use Custom item for a one-off charge.</p><div class="line-editor"><div class="bill-line header"><span>Description</span><span>Qty</span><span>Unit</span><span>Rate (₹)</span><span></span></div><div id="bill-lines"></div>${button("Add item", "line-add", "", "small ghost", "plus")}</div></div><div class="between ledger-balance"><span>Draft total</span><strong id="draft-total">${money(0)}</strong></div><div class="info-box">${[...(state.services || []), ...(state.medicines || [])].some((service) => service.active === "Y") ? "You can edit the rate for this bill. Saved treatment and medicine prices stay unchanged." : "Set up prices in Treatments and Medicines, or ask your clinic owner to add them. Custom items are still available."} ${chargeOnly ? "Unbilled charges stay separate from dues until they are invoiced and issued." : "A draft does not add to dues. Issue the bill after review."}</div></div>`,
+    chargeOnly ? "Save charges" : "Save draft bill",
     async (data, key) => {
-      const lines = $$(".bill-line.item").map((el) => ({
-        description: $("[name=description]", el).value,
-        quantity: $("[name=quantity]", el).value,
-        unitPrice: $("[name=unitPrice]", el).value,
-      }));
+      const lines = readBillLines();
       const out = await mutate(
-        "invoice.create",
-        { patientId: data.patientId, dueDate: data.dueDate, lines },
+        chargeOnly ? "charge.create" : "invoice.create",
+        {
+          patientId: data.patientId,
+          ...(chargeOnly ? {} : { dueDate: data.dueDate }),
+          lines,
+        },
         key,
       );
       closeDrawer();
-      invoiceView(out.id);
-      notify("Draft bill created. Review and issue when ready.");
+      if (!chargeOnly) invoiceView(out.id);
+      notify(
+        chargeOnly
+          ? "Charges added to the account."
+          : "Draft bill created. Review and issue when ready.",
+      );
     },
     true,
   );
   addLine();
 }
-function addLine() {
+function addLine(prefill = null) {
+  const options = [...(state.services || []), ...(state.medicines || [])]
+    .filter((service) => service.active === "Y")
+    .sort((a, b) => a.name.localeCompare(b.name));
+  const catalogueOptions = (kind) =>
+    options
+      .filter((item) => (item.catalogueType || "service") === kind)
+      .map(
+        (item) =>
+          `<option value="${esc(item.serviceId)}">${esc(item.name)} · ${esc(money(item.unitPrice))}/${esc(item.unit || (kind === "medicine" ? "tablet" : "procedure"))}</option>`,
+      )
+      .join("");
   $("#bill-lines").insertAdjacentHTML(
     "beforeend",
-    `<div class="bill-line item"><input name="description" placeholder="e.g. Consultation" required maxlength="200" aria-label="Item description"><input name="quantity" type="number" min="0.01" step="0.01" max="10000" value="1" required aria-label="Quantity"><input name="unitPrice" type="number" min="0" step="0.01" max="99999999" placeholder="0.00" required aria-label="Unit price"><button class="btn small ghost" type="button" data-action="line-remove" aria-label="Remove item">${icon("close", 14)}</button></div>`,
+    `<div class="bill-line item"><label class="bill-service">Treatment / medicine<select name="serviceId" aria-label="Treatment / medicine"><option value="">Custom item · enter description and rate</option><optgroup label="Treatments">${catalogueOptions("service")}</optgroup><optgroup label="Medicines">${catalogueOptions("medicine")}</optgroup></select></label><label class="bill-field bill-description"><span>Description</span><input name="description" placeholder="e.g. Consultation" required maxlength="200" aria-label="Item description"></label><label class="bill-field"><span>Qty</span><input name="quantity" type="number" min="0.01" step="0.01" max="10000" value="1" required aria-label="Quantity"></label><label class="bill-field"><span>Unit</span><input name="unit" value="item" required maxlength="30" aria-label="Unit"></label><label class="bill-field"><span>Rate (₹)</span><input name="unitPrice" type="number" min="0" step="0.01" max="99999999" placeholder="0.00" required aria-label="Unit price"></label><button class="btn small ghost" type="button" data-action="line-remove" aria-label="Remove item">${icon("close", 14)}</button></div>`,
   );
   $$(".bill-line.item input").forEach(
     (input) => (input.oninput = updateDraftTotal),
   );
+  const row = $$(".bill-line.item").at(-1);
+  $("[name=serviceId]", row).addEventListener("change", (event) => {
+    const service = options.find(
+      (item) => item.serviceId === event.target.value,
+    );
+    const description = $("[name=description]", row),
+      price = $("[name=unitPrice]", row);
+    description.readOnly = Boolean(service);
+    price.readOnly = false;
+    if (service) row.dataset.catalogueUnitPrice = String(service.unitPrice);
+    else delete row.dataset.catalogueUnitPrice;
+    $("[name=unit]", row).readOnly = Boolean(service);
+    $("[name=unit]", row).value =
+      service?.unit || (service ? "procedure" : "item");
+    description.value = service?.name || "";
+    price.value = service ? Number(service.unitPrice) : "";
+    price.title = service
+      ? "Change the rate for this bill. The saved treatment or medicine price stays unchanged."
+      : "";
+    updateDraftTotal();
+  });
+  if (prefill) {
+    const selector = $('[name="serviceId"]', row);
+    if (
+      prefill.serviceId &&
+      !options.some((item) => item.serviceId === prefill.serviceId)
+    )
+      selector.add(
+        new Option(`${prefill.description} · unavailable`, prefill.serviceId),
+      );
+    selector.value = prefill.serviceId || "";
+    for (const key of ["description", "quantity", "unit", "unitPrice"])
+      $(`[name="${key}"]`, row).value = prefill[key] ?? "";
+    for (const key of ["description", "unit"])
+      $(`[name="${key}"]`, row).readOnly = Boolean(prefill.serviceId);
+    $("[name=unitPrice]", row).readOnly = false;
+    if (prefill.serviceId) {
+      const quoted =
+        prefill.catalogueUnitPrice ??
+        options.find((item) => item.serviceId === prefill.serviceId)?.unitPrice;
+      if (quoted !== undefined) row.dataset.catalogueUnitPrice = String(quoted);
+    }
+  }
 }
 function updateDraftTotal() {
-  if ($("#draft-total"))
-    $("#draft-total").textContent = money(
-      $$(".bill-line.item").reduce(
-        (s, r) =>
-          s +
-          Number($("[name=quantity]", r).value) *
-            Number($("[name=unitPrice]", r).value),
-        0,
-      ),
-    );
+  if (!$("#draft-total")) return;
+  const hundredths = (input) => {
+    const value = input.valueAsNumber;
+    if (!input.validity.valid || !Number.isFinite(value) || value < 0)
+      return 0n;
+    return BigInt(Math.round(value * 100));
+  };
+  // Match the server: round each line half-up to cents before summing the bill.
+  const totalCents = $$(".bill-line.item").reduce((sum, row) => {
+    const quantity = hundredths($("[name=quantity]", row));
+    const price = hundredths($("[name=unitPrice]", row));
+    return sum + (quantity * price + 50n) / 100n;
+  }, 0n);
+  $("#draft-total").textContent = money(Number(totalCents) / 100);
+  updateBillSummary(totalCents);
 }
-function invoiceView(id) {
+function invoiceView(id, fullPage = false) {
   const inv = state.invoices.find((i) => i.invoiceId === id);
-  if (!inv) return;
+  if (!inv)
+    return fullPage
+      ? layout(
+          empty(
+            "Invoice not found",
+            "Choose an invoice from this clinic.",
+            '<a class="btn" href="#/billing/invoices">Back to invoices</a>',
+          ),
+          "billing",
+        )
+      : undefined;
   const p = patient(inv.patientId);
   const lines = state.lines.filter((l) => l.invoiceId === id);
   const b = balance(inv.patientId);
+  const planned = inv.status === "Draft" ? plannedPayments(inv) : [];
+  const planNote = planned.length
+    ? `<section class="card draft-payment-plan no-print mb"><div class="card-body"><h3>Payments to record when issued</h3>${planned.map((row) => `<div class="between mt"><span>${esc(row.method)}${row.reference ? ` · ${esc(row.reference)}` : ""}</span><strong>${money(row.amount)}</strong></div>`).join("")}<p class="muted small mt">This is a saved draft. No payment has been recorded yet. Issue bill to finish.</p></div></section>`
+    : "";
+  const body = `${planNote}<section class="bill-preview"><div class="print-head between"><div>${brand()}<p class="small muted mt">${esc(state.clinic.name)}<br>${esc(clinicAddress())}<br>${esc(state.clinic.phone || "")}${state.clinic.gstNumber ? `<br>GSTIN: ${esc(state.clinic.gstNumber)}` : ""}</p></div><div class="right"><h2>${esc(inv.invoiceNumber || "DRAFT")}</h2><p class="small muted mt">${esc(day(inv.issuedAt || inv.createdAt))}</p><div class="mt">${pill(invoiceStatus(inv))}</div></div></div><div class="between mb"><div><div class="eyebrow mb">BILL TO</div><strong>${esc(p.name)}</strong><p class="small muted gap-top-5">${esc(p.mrn)} · ${esc(p.phone)}</p></div>${inv.dueDate ? `<div class="small muted">Due: ${day(inv.dueDate)}</div>` : ""}</div><table><thead><tr><th>Item</th><th class="right">Qty</th><th>Unit</th><th class="right">Rate</th><th class="right">Amount</th></tr></thead><tbody>${lines.map((l) => `<tr><td>${esc(l.description)}</td><td class="right">${esc(Number(l.quantity))}</td><td>${esc(l.unit || "item")}</td><td class="right">${money(l.unitPrice)}</td><td class="right">${money(l.amount)}</td></tr>`).join("")}</tbody></table><div class="print-total"><span>Total</span><strong>${money(inv.total)}</strong></div>${inv.status === "Issued" ? `<div class="ledger-balance between"><span>Paid: ${money(inv.paid)}</span><strong>Due: ${money(inv.due)}</strong></div>` : ""}${inv.status === "Cancelled" ? `<div class="info-box">Cancelled: ${esc(inv.cancelReason)}</div>` : ""}${nextAppointmentSummary(inv)}<p class="small muted mt">Thank you for choosing ${esc(state.clinic.name)}.</p></section><div class="row mt no-print">${canManage("billing") && inv.status === "Draft" ? button("Issue bill", "invoice-issue", id, "primary", "check") : ""}${canManage("billing") && inv.status === "Issued" && Number(inv.due) > 0 ? button("Collect payment", "payment", id, "primary", "billing") : ""}${canManage("billing") && inv.status === "Issued" && Number(inv.due) > 0 && Number(b.advance) > 0 ? button("Apply advance", "advance-apply", id, "", "rupee") : ""}${owner() && inv.status !== "Cancelled" ? button("Cancel bill", "invoice-cancel", id, "danger") : ""}</div>`;
+  if (fullPage)
+    return layout(
+      `<div class="invoice-detail-page"><div class="breadcrumb no-print"><a href="#/billing/invoices">Invoices</a>${icon("chevron", 11)}<span>${esc(inv.invoiceNumber || "Draft bill")}</span></div>${heading(inv.invoiceNumber || "Draft bill", "Bill and patient account status.", `<a class="btn" href="#/billing/invoices">${icon("back", 16)} Back to invoices</a><a class="btn" href="#/billing/accounts/${inv.patientId}">Open account</a>` + button("Print bill", "print", "", "primary", "print"))}${body}<div class="row mt no-print"><a class="text-btn" href="#/billing/invoices">Back to invoices</a></div></div>`,
+      "billing",
+    );
   drawer(
     inv.invoiceNumber || "Draft bill",
-    "Review, issue, collect payment or print a copy.",
-    `<section class="bill-preview"><div class="print-head between"><div>${brand()}<p class="small muted mt">${esc(state.clinic.name)}<br>${esc(clinicAddress())}<br>${esc(state.clinic.phone || "")}${state.clinic.gstNumber ? `<br>GSTIN: ${esc(state.clinic.gstNumber)}` : ""}</p></div><div class="right"><h2>${esc(inv.invoiceNumber || "DRAFT")}</h2><p class="small muted mt">${esc(day(inv.issuedAt || inv.createdAt))}</p><div class="mt">${pill(invoiceStatus(inv))}</div></div></div><div class="between mb"><div><div class="eyebrow mb">BILL TO</div><strong>${esc(p.name)}</strong><p class="small muted gap-top-5">${esc(p.mrn)} · ${esc(p.phone)}</p></div>${inv.dueDate ? `<div class="small muted">Due: ${day(inv.dueDate)}</div>` : ""}</div><table><thead><tr><th>Item</th><th class="right">Qty</th><th class="right">Rate</th><th class="right">Amount</th></tr></thead><tbody>${lines.map((l) => `<tr><td>${esc(l.description)}</td><td class="right">${esc(Number(l.quantity))}</td><td class="right">${money(l.unitPrice)}</td><td class="right">${money(l.amount)}</td></tr>`).join("")}</tbody></table><div class="print-total"><span>Total</span><strong>${money(inv.total)}</strong></div>${inv.status === "Issued" ? `<div class="ledger-balance between"><span>Paid: ${money(inv.paid)}</span><strong>Due: ${money(inv.due)}</strong></div>` : ""}${inv.status === "Cancelled" ? `<div class="info-box">Cancelled: ${esc(inv.cancelReason)}</div>` : ""}<p class="small muted mt">Thank you for choosing ${esc(state.clinic.name)}.</p></section><div class="row mt no-print">${canManage("billing") && inv.status === "Draft" ? button("Issue bill", "invoice-issue", id, "primary", "check") : ""}${canManage("billing") && inv.status === "Issued" && Number(inv.due) > 0 ? button("Collect payment", "payment", id, "primary", "billing") : ""}${canManage("billing") && inv.status === "Issued" && Number(inv.due) > 0 && Number(b.advance) > 0 ? button("Apply advance", "advance-apply", id, "", "rupee") : ""}${owner() && inv.status !== "Cancelled" ? button("Cancel bill", "invoice-cancel", id, "danger") : ""}</div>`,
+    "Review the bill, record a payment or print a copy.",
+    body,
     "Print bill",
     null,
     true,
@@ -1018,33 +1780,42 @@ function paymentForm(invoiceId = "", patientId = "") {
     inv
       ? `${patient(id).name} · ${inv.invoiceNumber} · ${money(inv.due)} due`
       : "Record money received before a bill, or a credit to the patient ledger.",
-    `<div class="form-stack">${id ? `<div class="info-box">Patient: <strong>${esc(patient(id).name)}</strong> · ${esc(patient(id).mrn)}</div>` : patientSelect()}${field("Amount received (₹)", "amount", inv ? Number(inv.due) : "", "number", 'required min="0.01" step="0.01" max="99999999"')}${select("Payment method", "method", ["Cash", "UPI", "Card", "Bank transfer"], "Cash", "required")}${field("Reference · optional", "reference", "", "text", 'maxlength="200" placeholder="UPI / bank reference or a short note"')}<div class="info-box">${inv ? "The payment is applied to this bill. Any excess remains available as a patient advance." : "The amount stays as advance until it is applied to an issued bill."}</div></div>`,
+    `<div class="form-stack">${id ? `<div class="info-box">Patient: <strong>${esc(patient(id).name)}</strong> · ${esc(patient(id).mrn)}</div>` : patientSelect()}${paymentEditor([{ amount: inv ? Number(inv.due) : "", method: "Cash", reference: "" }], "Amount received (₹)")}<div class="ledger-balance between"><span>Total received</span><strong id="payment-total">${money(inv ? inv.due : 0)}</strong></div><div class="info-box">${inv ? "Payments are applied to this bill. Any excess remains as patient advance." : "The payment remains as advance until it is applied to a bill."}</div></div>`,
     "Record payment",
     async (data, key) => {
       const out = await mutate(
         "receipt.create",
         {
-          ...data,
+          payments: readPayments($("#drawer-form")),
           patientId: id || data.patientId,
           ...(inv ? { invoiceId: inv.invoiceId } : {}),
         },
         key,
       );
       closeDrawer();
-      go(`patients/${id || data.patientId}/billing`);
+      if (route()[0] === "billing") {
+        history.replaceState(
+          null,
+          "",
+          `#/billing/accounts/${id || data.patientId}/payments`,
+        );
+        render();
+      } else go(`patients/${id || data.patientId}/billing`);
       receiptView(out.id);
       notify("Payment recorded. Receipt is ready.");
     },
   );
 }
 function receiptView(id) {
-  const r = state.receipts.find((r) => r.receiptId === id);
+  const r = state.receipts.find((row) => row.receiptId === id);
   if (!r) return;
-  const p = patient(r.patientId);
+  const p = patient(r.patientId),
+    group = receiptGroup(r),
+    total = group.reduce((sum, row) => sum + Number(row.amount), 0);
   drawer(
     r.receiptNumber,
-    "Payment receipt",
-    `<section class="bill-preview"><div class="print-head between"><div>${brand()}<p class="muted small mt">${esc(state.clinic.name)}<br>${esc(clinicAddress())}<br>${esc(state.clinic.phone || "")}${state.clinic.gstNumber ? `<br>GSTIN: ${esc(state.clinic.gstNumber)}` : ""}</p></div><h2>RECEIPT</h2></div><dl class="detail-grid"><div class="detail"><dt>Receipt number</dt><dd>${esc(r.receiptNumber)}</dd></div><div class="detail"><dt>Received on</dt><dd>${esc(stamp(r.createdAt))}</dd></div><div class="detail"><dt>Patient</dt><dd>${esc(p.name)} · ${esc(p.mrn)}</dd></div><div class="detail"><dt>Payment method</dt><dd>${esc(r.method)}</dd></div><div class="detail"><dt>Reference</dt><dd>${esc(r.reference || "—")}</dd></div></dl><div class="print-total"><span>Amount received</span><strong>${money(r.amount)}</strong></div><p class="muted small">Received with thanks. This receipt records money received; bill balances are shown in the patient's account.</p></section>`,
+    group.length > 1 ? "Split payment receipt" : "Payment receipt",
+    `<section class="bill-preview"><div class="print-head between"><div>${brand()}<p class="muted small mt">${esc(state.clinic.name)}<br>${esc(clinicAddress())}<br>${esc(state.clinic.phone || "")}${state.clinic.gstNumber ? `<br>GSTIN: ${esc(state.clinic.gstNumber)}` : ""}</p></div><h2>RECEIPT</h2></div><dl class="detail-grid"><div class="detail"><dt>Receipt numbers</dt><dd>${esc(group.map((row) => row.receiptNumber).join(", "))}</dd></div><div class="detail"><dt>Received on</dt><dd>${esc(stamp(r.createdAt))}</dd></div><div class="detail"><dt>Patient</dt><dd>${esc(p.name)} · ${esc(p.mrn)}</dd></div></dl><table class="mt"><thead><tr><th>Method</th><th>Reference</th><th class="right">Amount</th></tr></thead><tbody>${group.map((row) => `<tr><td>${esc(row.method)}</td><td>${esc(row.reference || "—")}</td><td class="right mono">${money(row.amount)}</td></tr>`).join("")}</tbody></table><div class="print-total"><span>Amount received</span><strong>${money(total)}</strong></div><p class="muted small">The patient account shows the remaining bill balance.</p></section>`,
     "Print receipt",
     null,
     true,
@@ -1136,7 +1907,12 @@ function scheduleForm(key = "") {
 }
 document.addEventListener("click", async (event) => {
   const navLink = event.target.closest(".sidebar .nav-link,.sidebar .brand");
-  if (navLink && mobileSidebar.matches) closeNavigation();
+  if (
+    navLink &&
+    navLink.dataset.action !== "billing-toggle" &&
+    mobileSidebar.matches
+  )
+    closeNavigation();
   const el = event.target.closest("[data-action]");
   if (!el) return;
   const action = el.dataset.action,
@@ -1145,6 +1921,28 @@ document.addEventListener("click", async (event) => {
     event.preventDefault();
   try {
     switch (action) {
+      case "billing-toggle":
+        if (route()[0] !== "billing") {
+          billingMenuOpen = true;
+          if (mobileSidebar.matches) closeNavigation();
+          break;
+        }
+        event.preventDefault();
+        billingMenuOpen = !billingMenuOpen;
+        $("#billing-submenu").hidden = !billingMenuOpen;
+        el.setAttribute("aria-expanded", String(billingMenuOpen));
+        $(".nav-chevron", el).innerHTML = icon(
+          billingMenuOpen ? "down" : "chevron",
+          12,
+        );
+        break;
+      case "followup-book": {
+        const followUp = (state.followUps || []).find(
+          (f) => f.followUpId === id,
+        );
+        if (followUp) appointmentForm(followUp.patientId, "", followUp);
+        break;
+      }
       case "menu":
       case "sidebar-toggle":
         if (mobileSidebar.matches) mobileNavOpen = !mobileNavOpen;
@@ -1165,6 +1963,7 @@ document.addEventListener("click", async (event) => {
         break;
       case "workspace-switch":
         await api("workspace", { mode: id });
+        billDraft = null;
         await refresh();
         go(state.mode === "platform" ? "platform" : homePage());
         break;
@@ -1207,6 +2006,8 @@ document.addEventListener("click", async (event) => {
         break;
       case "logout":
         await api("logout", {});
+        billDraft = null;
+        billSaving = false;
         state = null;
         closeDrawer();
         renderLogin();
@@ -1280,6 +2081,26 @@ document.addEventListener("click", async (event) => {
       case "open-history":
         go("history");
         break;
+      case "charge-new":
+        invoiceForm(id, true);
+        break;
+      case "account-invoice":
+        accountInvoiceForm(id);
+        break;
+      case "charge-cancel":
+        simpleAction(
+          "Cancel unbilled charge",
+          "The charge stays in account history.",
+          area("Reason", "reason", "", 'required maxlength="1000"'),
+          "Cancel charge",
+          "charge.cancel",
+          { chargeId: id },
+        );
+        break;
+      case "bill-discard":
+        billDraft = null;
+        go("billing/invoices");
+        break;
       case "invoice-new":
         invoiceForm(id);
         break;
@@ -1288,14 +2109,19 @@ document.addEventListener("click", async (event) => {
         break;
       case "invoice-issue":
         await mutate("invoice.issue", { invoiceId: id });
-        invoiceView(id);
+        invoiceView(
+          id,
+          route()[0] === "billing" &&
+            route()[1] === "invoices" &&
+            route()[2] === id,
+        );
         notify("Bill issued. Payment can now be recorded.");
         break;
       case "invoice-cancel":
         simpleAction(
           "Cancel bill",
           "The original bill and its number are retained.",
-          `${area("Reason for cancellation", "reason", "", 'required maxlength="1000"')}<div class="info-box mt">Payments allocated to this bill become patient advance. Refunds require a separate recorded action.</div>`,
+          `${area("Reason for cancellation", "reason", "", 'required maxlength="1000"')}<div class="info-box mt">Payments allocated to this bill become patient advance. Account charges return to Unbilled. Refunds require a separate recorded action.</div>`,
           "Cancel bill",
           "invoice.cancel",
           { invoiceId: id },
@@ -1339,11 +2165,49 @@ document.addEventListener("click", async (event) => {
           { patientId: id },
         );
         break;
+      case "payment-row-add": {
+        const editor = el.closest(".payment-editor"),
+          rows = readPayments(editor);
+        if (rows.length >= 10) {
+          notify("Use up to 10 payment methods.");
+          break;
+        }
+        rows.push({
+          amount: "",
+          method: rows[0]?.method === "Cash" ? "UPI" : "Cash",
+          reference: "",
+        });
+        $(".payment-list", editor).innerHTML = rows
+          .map((row, index) =>
+            paymentRow(row, index, editor.dataset.amountLabel),
+          )
+          .join("");
+        captureBillDraft();
+        updateDraftTotal();
+        updatePaymentTotal();
+        break;
+      }
+      case "payment-row-remove": {
+        const editor = el.closest(".payment-editor");
+        el.closest(".payment-entry").remove();
+        $(".payment-list", editor).innerHTML = readPayments(editor)
+          .map((row, index) =>
+            paymentRow(row, index, editor.dataset.amountLabel),
+          )
+          .join("");
+        captureBillDraft();
+        updateDraftTotal();
+        updatePaymentTotal();
+        break;
+      }
       case "line-add":
         addLine();
+        captureBillDraft();
         break;
       case "line-remove":
-        if ($$(".bill-line.item").length > 1) el.closest(".bill-line").remove();
+        if ($("#bill-form") || $$(".bill-line.item").length > 1)
+          el.closest(".bill-line").remove();
+        captureBillDraft();
         updateDraftTotal();
         break;
       case "bill-filter":
@@ -1353,6 +2217,38 @@ document.addEventListener("click", async (event) => {
       case "print":
         window.print();
         break;
+      case "medicine-new":
+        serviceForm("", "medicine");
+        break;
+      case "medicine-edit":
+        serviceForm(id, "medicine");
+        break;
+      case "service-new":
+        serviceForm();
+        break;
+      case "service-edit":
+        serviceForm(id);
+        break;
+      case "service-status":
+      case "medicine-status": {
+        const medicine = action === "medicine-status",
+          module = medicine ? "medicines" : "services";
+        if (!canManage(medicine ? "medicines" : "treatments")) break;
+        const service = (state[module] || []).find(
+          (item) => item.serviceId === id,
+        );
+        if (!service) break;
+        await mutate(medicine ? "medicine.status" : "service.status", {
+          serviceId: id,
+          active: service.active === "Y" ? "N" : "Y",
+        });
+        notify(
+          service.active === "Y"
+            ? "Item archived. Existing bills are unchanged."
+            : "Item reactivated.",
+        );
+        break;
+      }
       case "clinic-edit":
         simpleAction(
           "Clinic details",
@@ -1414,6 +2310,14 @@ document.addEventListener("click", async (event) => {
   }
 });
 document.addEventListener("input", (event) => {
+  if (event.target.closest(".payment-editor")) updatePaymentTotal();
+  if (event.target.id === "account-search") {
+    accountQuery = event.target.value;
+    const list = accountPatients();
+    $("#account-results").innerHTML = accountRows(list);
+    $("#account-count").textContent =
+      `${list.length} ${list.length === 1 ? "account" : "accounts"}`;
+  }
   if (event.target.id === "patient-search") {
     patientQuery = event.target.value;
     const list = state.patients.filter((p) =>
@@ -1428,6 +2332,10 @@ document.addEventListener("input", (event) => {
   }
 });
 document.addEventListener("change", (event) => {
+  if (event.target.id === "account-filter") {
+    accountFilter = event.target.value;
+    render();
+  }
   if (event.target.name === "permissions") {
     const input = event.target;
     const [module, level] = input.value.split(".");
@@ -1508,17 +2416,26 @@ document.addEventListener("keydown", (event) => {
   }
 });
 window.addEventListener("hashchange", () => {
+  captureBillDraft(false);
   mobileNavOpen = false;
   closeDrawer();
   render();
   window.scrollTo(0, 0);
 });
 setInterval(() => {
+  captureBillDraft(false);
   if (state && document.visibilityState === "visible" && !$(".drawer") && !busy)
     refresh().catch((e) => notify(e.message));
 }, 30000);
 window.addEventListener("focus", () => {
+  captureBillDraft(false);
   if (state && !$(".drawer")) refresh().catch((e) => notify(e.message));
+});
+window.addEventListener("beforeunload", (event) => {
+  if (billDraft?.dirty && $("#bill-form") && !billSaving) {
+    event.preventDefault();
+    event.returnValue = "";
+  }
 });
 try {
   const session = await api("session");

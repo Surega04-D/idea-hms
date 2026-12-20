@@ -23,7 +23,26 @@
       def appointments = has('appointments.view') ? rows('Appointment').collect { clean(it,['appointmentId','patientId','doctorUserId','startsAt','endsAt','reason','status']) } : []
       def visits = clinical ? rows('Visit').collect { clean(it,['visitId','patientId','appointmentId','doctorUserId','status','complaints','history','allergies','vitals','diagnosis','prescription','plan','followUp','startedAt','completedAt']) } : []
       def amendments = clinical ? rows('VisitAmendment').collect { clean(it,['amendmentId','visitId','userId','note','createdAt']) } : []
-      def invoices = billing ? rows('Invoice') : []
+      def catalogue = billing || has('treatments.view') || has('medicines.view') ? rows('ServiceDefinition') : []
+      def catalogueFields=['serviceId','catalogueType','name','unit','description','unitPrice','active','updatedAt']
+      def services = catalogue.findAll { (it.catalogueType ?: 'service') == 'service' && (has('treatments.view') || (billing && it.active == 'Y')) }.collect { clean(it,catalogueFields) }
+      def medicines = catalogue.findAll { it.catalogueType == 'medicine' && (has('medicines.view') || (billing && it.active == 'Y')) }.collect { clean(it,catalogueFields) }
+      def charges = billing ? rows('ChargeItem') : []
+      def billingRecords = billing || has('appointments.view') ? rows('Invoice') : []
+      def invoices = billing ? billingRecords : []
+      // Scheduling access receives only follow-up fields, never bill amounts or payment data.
+      def followUps = []
+      if (has('appointments.view')) {
+        billingRecords.findAll { it.status != 'Cancelled' && !it.nextAppointmentId && it.nextAppointmentJson }.sort { a,b -> b.createdAt <=> a.createdAt }.each { inv ->
+          def note
+          try { note = new groovy.json.JsonSlurper().parseText(inv.nextAppointmentJson) } catch (Exception ignored) { note=null }
+          if (note instanceof Map && note.date && note.booked != true && !note.time) {
+            String d=note.date.toString()
+            boolean scheduled=appointments.any { it.patientId == inv.patientId && !(it.status in ['Cancelled','No show']) && it.startsAt.toLocalDateTime().toLocalDate().toString() == d }
+            if (!scheduled && !followUps.any { it.patientId == inv.patientId && it.date == d }) followUps.add([followUpId:inv.invoiceId,patientId:inv.patientId,date:d,doctorUserId:note.doctorUserId ?: '',reason:note.reason ?: '',status:'Time not set'])
+          }
+        }
+      }
       def lines = billing ? rows('InvoiceLine') : []
       def receipts = billing ? rows('Receipt') : []
       def allocations = billing ? rows('Allocation').findAll { it.active != 'N' } : []
@@ -38,10 +57,10 @@
         def gross = inv.sum { it.total ?: BigDecimal.ZERO } ?: BigDecimal.ZERO
         def received = sum(rec) - sum(ref)
         def paid = sum(allocations.findAll { a -> inv.any { it.invoiceId == a.invoiceId } })
-        balances[p.patientId] = [billed:gross,received:received,due:gross-paid,advance:received-paid]
+        balances[p.patientId] = [billed:gross,paid:paid,received:received,due:gross-paid,advance:received-paid,billable:sum(charges.findAll { it.patientId == p.patientId && it.status == 'Billable' }),draft:invoices.findAll { it.patientId == p.patientId && it.status == 'Draft' }.sum { it.total ?: BigDecimal.ZERO } ?: BigDecimal.ZERO]
       }
       invoices.each { inv -> inv.paid = sum(allocations.findAll { it.invoiceId == inv.invoiceId }); inv.due = inv.status == 'Issued' ? inv.total-inv.paid : BigDecimal.ZERO }
-      result = [ok:true,mode:'clinic',user:[userId:ec.user.userId,name:access.displayName,role:access.role,permissions:access.permissions,isPlatformAdmin:access.isPlatformAdmin],clinic:clean(new LinkedHashMap(clinic),['name','phone','address','description','clinicType','pincode','gstNumber']),patients:patients,members:members,appointments:appointments,visits:visits,amendments:amendments,schedules:has('appointments.view') || access.role == 'OWNER' ? rows('DoctorSchedule') : [],invoices:invoices,lines:lines,receipts:receipts,refunds:refunds,balances:balances,
+      result = [ok:true,mode:'clinic',user:[userId:ec.user.userId,name:access.displayName,role:access.role,permissions:access.permissions,isPlatformAdmin:access.isPlatformAdmin],clinic:clean(new LinkedHashMap(clinic),['name','phone','address','description','clinicType','pincode','gstNumber']),patients:patients,members:members,appointments:appointments,followUps:followUps,visits:visits,amendments:amendments,schedules:has('appointments.view') || access.role == 'OWNER' ? rows('DoctorSchedule') : [],services:services,medicines:medicines,charges:charges,invoices:invoices,lines:lines,receipts:receipts,refunds:refunds,balances:balances,
         audit:access.role == 'OWNER' ? rows('AuditEvent').sort { a,b -> b.createdAt <=> a.createdAt }.take(100).collect { clean(it,['action','targetId','userId','createdAt']) } : []]
       ec.entity.makeValue('idea.hms.AuditEvent').setAll([auditEventId:UUID.randomUUID().toString(),organizationPartyId:org,userId:ec.user.userId,action:clinical ? 'clinical.workspace.read' : 'workspace.read',createdAt:ec.user.nowTimestamp]).create()
     ]]></script></actions>
@@ -72,7 +91,9 @@
         'patient.save':'patients.manage',
         'appointment.book':'appointments.manage','appointment.reschedule':'appointments.manage','appointment.status':'appointments.manage',
         'visit.start':'clinical.manage','visit.save':'clinical.manage','visit.amend':'clinical.manage',
-        'invoice.create':'billing.manage','invoice.issue':'billing.manage','receipt.create':'billing.manage','advance.apply':'billing.manage'
+        'service.save':'treatments.manage','service.status':'treatments.manage','medicine.save':'medicines.manage','medicine.status':'medicines.manage',
+        'charge.create':'billing.manage','charge.cancel':'billing.manage',
+        'invoice.create':'billing.manage','invoice.checkout':'billing.manage','invoice.issue':'billing.manage','receipt.create':'billing.manage','advance.apply':'billing.manage'
       ]
       if (actionPermissions[action] && !member.permissions.contains(actionPermissions[action])) fail('You do not have permission for this module action.')
       if (action in ['invoice.cancel','refund.create','schedule.save','clinic.save','staff.create','staff.update','staff.disable']) allow(['OWNER'])
@@ -135,12 +156,136 @@
         }
         if (budget > 0) fail('The available advance changed. Please try again.')
       }
+      def appointmentFields = { String patientId, String doctorUserId, startsAt, String excludeId=null ->
+        def doctor = get('Membership','userId',doctorUserId)
+        if (doctor.active != 'Y' || !(doctor.role in ['OWNER','DOCTOR'])) fail('Select an active doctor.')
+        java.time.LocalDateTime local
+        try { local = java.time.LocalDateTime.parse(startsAt.toString()) } catch (Exception e) { fail('Select a valid appointment date and time.') }
+        if (local.isBefore(java.time.LocalDateTime.now().minusMinutes(1))) fail('Choose an appointment time in the future.')
+        def schedule = query('DoctorSchedule').condition('doctorUserId',doctor.userId).condition('weekday',local.dayOfWeek.value).one()
+        if (!schedule) fail('This doctor has no availability on that day. Add availability in Settings.')
+        int minutes = schedule.slotMinutes as int
+        def endLocal = local.plusMinutes(minutes)
+        def opens = java.time.LocalTime.parse(schedule.opensAt)
+        def closes = java.time.LocalTime.parse(schedule.closesAt)
+        if (local.toLocalTime().isBefore(opens) || endLocal.toLocalTime().isAfter(closes) || java.time.Duration.between(opens,local.toLocalTime()).toMinutes() % minutes != 0) fail('Choose a time within the doctor\'s available slots.')
+        def start = java.sql.Timestamp.valueOf(local); def end = java.sql.Timestamp.valueOf(endLocal)
+        def overlaps = query('Appointment').condition('doctorUserId',doctor.userId).condition('startsAt','less',end).condition('endsAt','greater',start).list().findAll { !(it.status in ['Cancelled','No show']) && it.appointmentId != excludeId }
+        if (overlaps) fail('That slot is already booked. Choose another time.')
+        def patientOverlaps=query('Appointment').condition('patientId',patientId).condition('startsAt','less',end).condition('endsAt','greater',start).list().findAll { !(it.status in ['Cancelled','No show']) && it.appointmentId != excludeId }
+        if (patientOverlaps) fail('This patient already has an appointment at that time.')
+        [patientId:patientId,doctorUserId:doctor.userId,startsAt:start,endsAt:end]
+      }
+      def prepareNextAppointment = { String patientId, input ->
+        if (input == null) return null
+        if (!(input instanceof Map)) fail('Check the next appointment details.')
+        String reason=(input.reason ?: '').toString().trim()
+        if (reason.length() > 500) fail('Keep the next appointment note within 500 characters.')
+        if (input.appointmentId) {
+          if (!member.permissions.contains('appointments.view')) fail('Appointment View access is required to select an existing booking.')
+          def appt=get('Appointment','appointmentId',input.appointmentId)
+          if (appt.patientId != patientId || !(appt.status in ['Booked','Checked in']) || appt.startsAt.before(now)) fail('Choose an upcoming appointment for this patient.')
+          def doctor=get('Membership','userId',appt.doctorUserId)
+          def local=appt.startsAt.toLocalDateTime()
+          return [existingId:appt.appointmentId,note:[date:local.toLocalDate().toString(),time:local.toLocalTime().format(java.time.format.DateTimeFormatter.ofPattern('HH:mm')),doctorUserId:doctor.userId,doctorName:doctor.displayName,reason:reason,booked:true]]
+        }
+        def nextDate=date(input.date).toLocalDate()
+        if (nextDate.isBefore(java.time.LocalDate.now())) fail('Choose today or a future date for the next appointment.')
+        String doctorId=(input.doctorUserId ?: '').toString(), slot=(input.time ?: '').toString()
+        def note=[date:nextDate.toString(),time:slot,doctorUserId:doctorId,doctorName:'',reason:reason,booked:false]
+        if (doctorId) {
+          def doctor=get('Membership','userId',doctorId)
+          if (doctor.active != 'Y' || !(doctor.role in ['OWNER','DOCTOR'])) fail('Select an active dentist for the next appointment.')
+          note.doctorName=doctor.displayName
+        }
+        if (!slot) return [note:note]
+        if (!member.permissions.contains('appointments.manage')) fail('Appointment Manage access is required to book the next visit.')
+        if (!doctorId || !(slot ==~ /[0-9]{2}:[0-9]{2}/)) fail('Select a dentist and available time for the next appointment.')
+        def fields=appointmentFields(patientId,doctorId,nextDate.toString()+'T'+slot)
+        note.booked=true
+        [note:note,fields:fields+[reason:reason ?: 'Follow-up']]
+      }
+      def paymentRows = { Map data, String amountKey='paymentAmount', String methodKey='paymentMethod', String referenceKey='paymentReference' ->
+        def input
+        if (data.containsKey('payments')) {
+          if (!(data.payments instanceof List) || data.payments.size() > 10) fail('Use up to 10 payment methods.')
+          if (data.containsKey(amountKey)) fail('Use either split payments or a single amount.')
+          input=data.payments
+        } else { input=[[amount:data[amountKey] ?: 0,method:data[methodKey],reference:data[referenceKey]]] }
+        def rows=input.collect { row ->
+          if (!(row instanceof Map)) fail('Check the payment amounts and methods.')
+          def amount=money(row.amount ?: 0)
+          String reference=(row.reference ?: '').toString().trim()
+          if (reference.length() > 200) fail('Payment references must be at most 200 characters.')
+          if (amount > 0 && !(row.method in ['Cash','UPI','Card','Bank transfer'])) fail('Select a payment method.')
+          [amount:amount,method:row.method,reference:reference]
+        }.findAll { it.amount > 0 }
+        if (sum(rows) > 99999999) fail('The total payment must be at most 99,999,999.')
+        rows
+      }
+      def recordPayments = { String patientId, invoice, List payments ->
+        if (!payments) return null
+        String groupId=id()
+        def remaining=invoice ? invoice.total-sum(query('Allocation').condition('invoiceId',invoice.invoiceId).list()) : BigDecimal.ZERO
+        payments.eachWithIndex { row, index ->
+          String receiptId=index == 0 ? groupId : id()
+          int number=clinic.nextReceipt as int; clinic.nextReceipt=number+1
+          create('Receipt',[receiptId:receiptId,paymentGroupId:groupId,patientId:patientId,receiptNumber:'RCT-'+number.toString().padLeft(5,'0'),amount:row.amount,method:row.method,reference:row.reference,createdAt:now,createdBy:ec.user.userId])
+          if (invoice) {
+            def applied=row.amount.min(remaining)
+            if (applied > 0) { create('Allocation',[allocationId:id(),receiptId:receiptId,invoiceId:invoice.invoiceId,amount:applied]); remaining-=applied }
+          }
+        }
+        clinic.update()
+        groupId
+      }
       def staffPermissions = { String staffRole ->
         if (!payload.containsKey('permissions')) return null
         def catalog=ec.service.sync().name('idea.SecurityServices.resolve#Permissions').parameters([role:staffRole]).call().catalog
         if (!(payload.permissions instanceof List) || payload.permissions.any { !(it instanceof String) || !(it in catalog) }) fail('Choose valid module permissions.')
         def selected=ec.service.sync().name('idea.SecurityServices.resolve#Permissions').parameters([role:staffRole,permissionsJson:groovy.json.JsonOutput.toJson(payload.permissions)]).call().permissions
         groovy.json.JsonOutput.toJson(selected)
+      }
+      def validateLines = { inputLines ->
+          if (!(inputLines instanceof List) || inputLines.size() < 1 || inputLines.size() > 30) fail('Add between 1 and 30 bill items.')
+          inputLines.collect { line ->
+            if (!(line instanceof Map)) fail('Choose valid bill items.')
+            def quantity = money(line.quantity)
+            if (quantity <= 0 || quantity > 10000) fail('Each quantity must be greater than zero and at most 10,000.')
+            String description
+            String unit
+            BigDecimal price
+            BigDecimal catalogueUnitPrice = null
+            String serviceId = null
+            String catalogueType = 'custom'
+            if (line.serviceId) {
+              def service=get('ServiceDefinition','serviceId',line.serviceId)
+              if (service.active != 'Y') fail('This item is archived. Choose an active item or a custom item.')
+              // Names/units stay authoritative; Billing Manage may override this bill's rate.
+              // A quoted master rate distinguishes an intentional override from a stale quote.
+              catalogueUnitPrice=service.unitPrice
+              if (line.catalogueUnitPrice != null) {
+                if (money(line.catalogueUnitPrice) != catalogueUnitPrice) fail('The saved item price changed. Reselect the item and review its rate before saving.')
+                price=line.unitPrice != null ? money(line.unitPrice) : catalogueUnitPrice
+              } else {
+                // Preserve the fixed-price contract for existing clients without a quote.
+                price=catalogueUnitPrice
+                if (line.unitPrice != null && money(line.unitPrice) != price) fail('The item price changed. Close and reopen the bill to load current prices.')
+              }
+              description=service.name
+              catalogueType=service.catalogueType ?: 'service'
+              unit=service.unit ?: (catalogueType == 'medicine' ? 'tablet' : 'procedure')
+              serviceId=service.serviceId
+            } else {
+              description=(line.description ?: '').toString().trim()
+              if (!description || description.length() > 200) fail('Add a description to each bill item.')
+              price=money(line.unitPrice)
+              unit=(line.unit == null ? 'item' : line.unit.toString().trim())
+              if (!unit || unit.length() > 30) fail('Enter a unit of up to 30 characters for each custom item.')
+            }
+            // Store snapshots: later catalogue changes never rewrite existing draft or issued bills.
+            [serviceId:serviceId,catalogueType:catalogueType,description:description,unit:unit,catalogueUnitPrice:catalogueUnitPrice,unitPrice:price,quantity:quantity,amount:(price*quantity).setScale(2,java.math.RoundingMode.HALF_UP)]
+          }
       }
       String target
       switch (action) {
@@ -160,30 +305,35 @@
         case 'appointment.book':
         case 'appointment.reschedule': {
           def patient = get('Patient','patientId',payload.patientId)
-          def doctor = get('Membership','userId',payload.doctorUserId)
-          if (doctor.active != 'Y' || !(doctor.role in ['OWNER','DOCTOR'])) fail('Select an active doctor.')
-          java.time.LocalDateTime local
-          try { local = java.time.LocalDateTime.parse(payload.startsAt.toString()) } catch (Exception e) { fail('Select a valid appointment date and time.') }
-          if (local.isBefore(java.time.LocalDateTime.now().minusMinutes(1))) fail('Choose an appointment time in the future.')
-          def schedule = query('DoctorSchedule').condition('doctorUserId',doctor.userId).condition('weekday',local.dayOfWeek.value).one()
-          if (!schedule) fail('This doctor has no availability on that day. Add availability in Settings.')
-          int minutes = schedule.slotMinutes as int
-          def endLocal = local.plusMinutes(minutes)
-          def opens = java.time.LocalTime.parse(schedule.opensAt)
-          def closes = java.time.LocalTime.parse(schedule.closesAt)
-          if (local.toLocalTime().isBefore(opens) || endLocal.toLocalTime().isAfter(closes) || java.time.Duration.between(opens,local.toLocalTime()).toMinutes() % minutes != 0) fail('Choose a time within the doctor\'s available slots.')
-          def start = java.sql.Timestamp.valueOf(local); def end = java.sql.Timestamp.valueOf(endLocal)
-          def overlaps = query('Appointment').condition('doctorUserId',doctor.userId).condition('startsAt','less',end).condition('endsAt','greater',start).list().findAll { !(it.status in ['Cancelled','No show']) && it.appointmentId != payload.appointmentId }
-          if (overlaps) fail('That slot is already booked. Choose another time.')
-          def patientOverlaps=query('Appointment').condition('patientId',patient.patientId).condition('startsAt','less',end).condition('endsAt','greater',start).list().findAll { !(it.status in ['Cancelled','No show']) && it.appointmentId != payload.appointmentId }
-          if (patientOverlaps) fail('This patient already has an appointment at that time.')
-          def fields = [patientId:patient.patientId,doctorUserId:doctor.userId,startsAt:start,endsAt:end,reason:text('reason',500)]
+          def followUp=null; def followUpNote=null
+          if (payload.followUpId) {
+            if (action != 'appointment.book') fail('Use Book appointment to set a follow-up time.')
+            followUp=get('Invoice','invoiceId',payload.followUpId)
+            try { followUpNote=new groovy.json.JsonSlurper().parseText(followUp.nextAppointmentJson ?: '{}') } catch (Exception ignored) { fail('Select a valid follow-up.') }
+            if (followUp.patientId != patient.patientId || followUp.status == 'Cancelled' || followUp.nextAppointmentId || !(followUpNote instanceof Map) || !followUpNote.date || followUpNote.booked == true) fail('This follow-up is no longer waiting for a time. Refresh Appointments.')
+          }
+          def fields=appointmentFields(patient.patientId,payload.doctorUserId,payload.startsAt,action == 'appointment.reschedule' ? payload.appointmentId : null)
+          fields.reason=text('reason',500)
           if (action == 'appointment.reschedule') {
             def appt = get('Appointment','appointmentId',payload.appointmentId)
             if (appt.status != 'Booked' || appt.patientId != patient.patientId) fail('Only a booked appointment can be rescheduled.')
             appt.setAll(fields).update(); target = appt.appointmentId
           } else {
             target=id(); create('Appointment',fields+[appointmentId:target,status:'Booked',createdAt:now])
+            if (followUp) {
+              def doctor=get('Membership','userId',fields.doctorUserId)
+              // Multiple bills may carry the same date note; link them to one real booking.
+              query('Invoice').condition('patientId',patient.patientId).list().findAll { it.status != 'Cancelled' && !it.nextAppointmentId && it.nextAppointmentJson }.each { inv ->
+                def note
+                try { note=new groovy.json.JsonSlurper().parseText(inv.nextAppointmentJson) } catch (Exception ignored) { note=null }
+                if (note instanceof Map && note.date == followUpNote.date && note.booked != true && !note.time) {
+                  def local=fields.startsAt.toLocalDateTime()
+                  inv.nextAppointmentId=target
+                  inv.nextAppointmentJson=groovy.json.JsonOutput.toJson(note+[date:local.toLocalDate().toString(),time:local.toLocalTime().format(java.time.format.DateTimeFormatter.ofPattern('HH:mm')),doctorUserId:doctor.userId,doctorName:doctor.displayName,booked:true])
+                  inv.update()
+                }
+              }
+            }
           }
           break
         }
@@ -227,29 +377,106 @@
           target=id(); create('VisitAmendment',[amendmentId:target,visitId:visit.visitId,userId:ec.user.userId,note:text('note',10000,true),createdAt:now])
           break
         }
-        case 'invoice.create': {
+        case 'service.save':
+        case 'medicine.save': {
+          String catalogueType=action == 'medicine.save' ? 'medicine' : 'service'
+          def service=payload.serviceId ? get('ServiceDefinition','serviceId',payload.serviceId) : null
+          if (service && (service.catalogueType ?: 'service') != catalogueType) fail('Item not found in this catalogue.')
+          String name=text('name',200,true)
+          String nameKey=name.toLowerCase(java.util.Locale.ROOT).replaceAll(/\s+/, ' ')
+          if (query('ServiceDefinition').condition('nameKey',nameKey).list().any { it.serviceId != service?.serviceId }) fail('An item with this name already exists. Edit or reactivate that item instead.')
+          def active=payload.containsKey('active') ? payload.active : (service?.active ?: 'Y')
+          if (!(active in ['Y','N'])) fail('Choose Active or Archived for the item status.')
+          String unit=payload.containsKey('unit') ? text('unit',30,true) : (service?.unit ?: (catalogueType == 'medicine' ? 'tablet' : 'procedure'))
+          def fields=[catalogueType:catalogueType,name:name,nameKey:nameKey,unit:unit,description:text('description',2000),unitPrice:money(payload.unitPrice),active:active,updatedAt:now]
+          if (service) { service.setAll(fields).update(); target=service.serviceId }
+          else { target=id(); create('ServiceDefinition',fields+[serviceId:target,createdAt:now]) }
+          break
+        }
+        case 'service.status':
+        case 'medicine.status': {
+          String catalogueType=action == 'medicine.status' ? 'medicine' : 'service'
+          def service=get('ServiceDefinition','serviceId',payload.serviceId)
+          if ((service.catalogueType ?: 'service') != catalogueType) fail('Item not found in this catalogue.')
+          if (!(payload.active in ['Y','N'])) fail('Choose Active or Archived for the item status.')
+          service.setAll([active:payload.active,updatedAt:now]).update(); target=service.serviceId
+          break
+        }
+        case 'charge.create': {
+          def patient=get('Patient','patientId',payload.patientId)
+          def validated=validateLines(payload.lines)
+          if (sum(validated) <= 0 || sum(validated) > 99999999) fail('Charge total must be greater than zero and at most 99,999,999.')
+          validated.each { fields ->
+            String chargeId=id()
+            create('ChargeItem',fields+[chargeId:chargeId,patientId:patient.patientId,status:'Billable',createdAt:now,createdBy:ec.user.userId])
+            if (!target) target=chargeId
+          }
+          break
+        }
+        case 'charge.cancel': {
+          def charge=get('ChargeItem','chargeId',payload.chargeId)
+          if (charge.status != 'Billable' || charge.invoiceId) fail('Only an unbilled charge can be cancelled. Cancel its invoice first if necessary.')
+          charge.status='Cancelled'; charge.cancelReason=text('reason',1000,true); charge.update(); target=charge.chargeId
+          break
+        }
+        case 'invoice.create':
+        case 'invoice.checkout': {
+          boolean checkout=action == 'invoice.checkout'
           def patient = get('Patient','patientId',payload.patientId)
           if (payload.visitId) { def v = get('Visit','visitId',payload.visitId); if (v.patientId != patient.patientId) fail('The selected visit belongs to another patient.') }
-          if (!(payload.lines instanceof List) || payload.lines.size() < 1 || payload.lines.size() > 30) fail('Add between 1 and 30 bill items.')
-          def validated = payload.lines.collect { line ->
-            String description = (line.description ?: '').toString().trim()
-            if (!description || description.length() > 200) fail('Add a description to each bill item.')
-            def price = money(line.unitPrice); def quantity = money(line.quantity)
-            if (quantity <= 0 || quantity > 10000) fail('Each quantity must be greater than zero and at most 10,000.')
-            [description:description,unitPrice:price,quantity:quantity,amount:(price*quantity).setScale(2,java.math.RoundingMode.HALF_UP)]
-          }
+          def selectedCharges=[]
+          def validated
+          if (payload.containsKey('chargeIds')) {
+            if (payload.containsKey('lines') && !(payload.lines instanceof List)) fail('Choose valid new bill items.')
+            if (!(payload.chargeIds instanceof List) || payload.chargeIds.size() < 1 || payload.chargeIds.size() > 30 || payload.chargeIds.unique(false).size() != payload.chargeIds.size()) fail('Choose between 1 and 30 different account charges.')
+            selectedCharges=payload.chargeIds.collect { get('ChargeItem','chargeId',it) }
+            if (selectedCharges.any { it.patientId != patient.patientId || it.status != 'Billable' || it.invoiceId }) fail('Choose unbilled charges belonging to this patient. Refresh the account if a charge was already invoiced.')
+            validated=selectedCharges.collect { charge ->
+              [chargeId:charge.chargeId,serviceId:charge.serviceId,catalogueType:charge.catalogueType,description:charge.description,unit:charge.unit,catalogueUnitPrice:charge.catalogueUnitPrice,unitPrice:charge.unitPrice,quantity:charge.quantity,amount:charge.amount]
+            }
+            if (payload.lines) validated.addAll(validateLines(payload.lines))
+          } else { validated=validateLines(payload.lines) }
+          if (validated.size() > 30) fail('A bill can contain at most 30 items in total.')
           def total = sum(validated)
           if (total <= 0 || total > 99999999) fail('Bill total must be greater than zero and at most 99,999,999.')
+          // Checkout saves the issued bill, optional advance use and new payment in one transaction.
+          def next=prepareNextAppointment(patient.patientId,payload.nextAppointment)
+          def payments=paymentRows(payload)
+          if (payload.useAdvance != null && !(payload.useAdvance instanceof Boolean)) fail('Choose whether to apply the available advance.')
+          def advance=checkout && payload.useAdvance == true ? available(patient.patientId).max(BigDecimal.ZERO).min(total) : BigDecimal.ZERO
+          def invoiceFields=[patientId:patient.patientId,visitId:payload.visitId ?: null,status:checkout ? 'Issued' : 'Draft',total:total,createdAt:now,dueDate:payload.dueDate ? date(payload.dueDate) : null,draftPaymentsJson:checkout ? null : groovy.json.JsonOutput.toJson(payments),draftUseAdvance:!checkout && payload.useAdvance == true ? 'Y' : 'N']
+          if (checkout) {
+            int number=clinic.nextInvoice as int; clinic.nextInvoice=number+1; clinic.update()
+            invoiceFields.invoiceNumber='INV-'+number.toString().padLeft(5,'0'); invoiceFields.issuedAt=now
+          }
           target=id()
-          create('Invoice',[invoiceId:target,patientId:patient.patientId,visitId:payload.visitId ?: null,status:'Draft',total:total,createdAt:now,dueDate:payload.dueDate ? date(payload.dueDate) : null])
+          if (next) {
+            String nextId=next.existingId
+            if (next.fields) {
+              nextId=id()
+              create('Appointment',next.fields+[appointmentId:nextId,status:'Booked',createdAt:now])
+              create('AuditEvent',[auditEventId:id(),userId:ec.user.userId,action:'appointment.book',targetId:nextId,createdAt:now])
+            }
+            invoiceFields.nextAppointmentId=nextId
+            invoiceFields.nextAppointmentJson=groovy.json.JsonOutput.toJson(next.note)
+          }
+          def invoice=create('Invoice',invoiceFields+[invoiceId:target])
           validated.each { create('InvoiceLine',it+[invoiceLineId:id(),invoiceId:target]) }
+          selectedCharges.each { it.status='Invoiced'; it.invoiceId=target; it.update() }
+          if (advance > 0) allocate(invoice,advance)
+          if (checkout) recordPayments(patient.patientId,invoice,payments)
           break
         }
         case 'invoice.issue': {
           def invoice = get('Invoice','invoiceId',payload.invoiceId)
           if (invoice.status != 'Draft') fail('Only a draft bill can be issued.')
           int number=clinic.nextInvoice as int; clinic.nextInvoice=number+1; clinic.update()
-          invoice.invoiceNumber='INV-'+number.toString().padLeft(5,'0'); invoice.status='Issued'; invoice.issuedAt=now; invoice.update(); target=invoice.invoiceId
+          def planned=invoice.draftPaymentsJson ? new groovy.json.JsonSlurper().parseText(invoice.draftPaymentsJson) : []
+          def payments=paymentRows([payments:planned])
+          def advance=invoice.draftUseAdvance == 'Y' ? available(invoice.patientId).max(BigDecimal.ZERO).min(invoice.total) : BigDecimal.ZERO
+          invoice.invoiceNumber='INV-'+number.toString().padLeft(5,'0'); invoice.status='Issued'; invoice.issuedAt=now; invoice.draftPaymentsJson=null; invoice.draftUseAdvance=null; invoice.update(); target=invoice.invoiceId
+          if (advance > 0) allocate(invoice,advance)
+          recordPayments(invoice.patientId,invoice,payments)
           break
         }
         case 'invoice.cancel': {
@@ -258,23 +485,19 @@
           if (!(invoice.status in ['Draft','Issued'])) fail('This bill is already cancelled.')
           // Original bill and receipt records remain. Allocated funds return to advance.
           query('Allocation').condition('invoiceId',invoice.invoiceId).list().each { it.active='N'; it.reversedAt=now; it.update() }
+          query('ChargeItem').condition('invoiceId',invoice.invoiceId).condition('patientId',invoice.patientId).list().each { charge ->
+            if (charge.status == 'Invoiced') { charge.status='Billable'; charge.invoiceId=null; charge.update() }
+          }
           invoice.status='Cancelled'; invoice.cancelReason=text('reason',1000,true); invoice.update(); target=invoice.invoiceId
           break
         }
         case 'receipt.create': {
           def patient = get('Patient','patientId',payload.patientId)
-          def amount = money(payload.amount)
-          if (amount <= 0) fail('Payment must be greater than zero.')
-          if (!(payload.method in ['Cash','UPI','Card','Bank transfer'])) fail('Select a payment method.')
+          def payments=paymentRows(payload,'amount','method','reference')
+          if (!payments) fail('Payment must be greater than zero.')
           def invoice = payload.invoiceId ? get('Invoice','invoiceId',payload.invoiceId) : null
           if (invoice && (invoice.patientId != patient.patientId || invoice.status != 'Issued')) fail('Select an issued bill belonging to this patient.')
-          int number=clinic.nextReceipt as int; clinic.nextReceipt=number+1; clinic.update()
-          target=id(); create('Receipt',[receiptId:target,patientId:patient.patientId,receiptNumber:'RCT-'+number.toString().padLeft(5,'0'),amount:amount,method:payload.method,reference:text('reference',200),createdAt:now,createdBy:ec.user.userId])
-          if (invoice) {
-            def remaining=invoice.total-sum(query('Allocation').condition('invoiceId',invoice.invoiceId).list())
-            def take=amount.min(remaining)
-            if (take > 0) create('Allocation',[allocationId:id(),receiptId:target,invoiceId:invoice.invoiceId,amount:take])
-          }
+          target=recordPayments(patient.patientId,invoice,payments)
           break
         }
         case 'advance.apply': {

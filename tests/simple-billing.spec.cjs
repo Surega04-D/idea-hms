@@ -1,0 +1,505 @@
+const { test, expect, request } = require("@playwright/test");
+const { execFileSync } = require("node:child_process");
+const crypto = require("node:crypto");
+const { submitSignIn } = require("./support/sign-in.cjs");
+const baseURL = process.env.IDEA_TEST_URL || "http://localhost:4180";
+const prefix = `simple-${Date.now()}`;
+const password = crypto.randomBytes(20).toString("base64") + "!9a";
+const fixtures = [],
+  contexts = [];
+const q = (value) => `'${String(value).replaceAll("'", "''")}'`;
+function sql(statement) {
+  return execFileSync(
+    "docker",
+    [
+      "compose",
+      ...(process.env.IDEA_TEST_PROJECT
+        ? ["-p", process.env.IDEA_TEST_PROJECT]
+        : []),
+      "exec",
+      "-T",
+      "db",
+      "psql",
+      "-v",
+      "ON_ERROR_STOP=1",
+      "-U",
+      "idea_hms",
+      "-d",
+      "idea_hms",
+      "-Atc",
+      statement,
+    ],
+    { encoding: "utf8", stdio: ["pipe", "pipe", "pipe"] },
+  ).trim();
+}
+const ok = (result) => {
+  expect(result.ok, JSON.stringify(result)).toBe(true);
+  return result;
+};
+const denied = (result) => {
+  expect(result.ok, JSON.stringify(result)).toBe(false);
+  return result;
+};
+async function client(username) {
+  const context = await request.newContext({ baseURL });
+  contexts.push(context);
+  const session = await (await context.get("/session")).json();
+  let login;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    login = await context.post("/login", {
+      data: { username, password },
+      headers: { "X-CSRF-Token": session.csrf },
+    });
+    if (login.status() !== 429) break;
+    await new Promise((resolve) => setTimeout(resolve, 11000));
+  }
+  const auth = ok(await login.json());
+  return {
+    async state() {
+      return (await context.get("/state")).json();
+    },
+    async action(action, payload, requestKey = crypto.randomUUID()) {
+      return (
+        await context.post("/action", {
+          data: { action, payload, requestKey },
+          headers: { "X-CSRF-Token": auth.csrf },
+        })
+      ).json();
+    },
+  };
+}
+async function tenant(suffix) {
+  const context = await request.newContext({ baseURL });
+  contexts.push(context);
+  const session = await (await context.get("/session")).json();
+  const workspaceCode = `${prefix}-${suffix}`,
+    email = `${workspaceCode}@example.com`;
+  const signup = ok(
+    await (
+      await context.post("/signup", {
+        data: {
+          payload: {
+            clinicName: `QA catalogue clinic ${suffix}`,
+            workspaceCode,
+            ownerName: "QA catalogue owner",
+            email,
+            phone: "0000000000",
+            password,
+            confirmPassword: password,
+          },
+          requestKey: crypto.randomUUID(),
+        },
+        headers: { "X-CSRF-Token": session.csrf },
+      })
+    ).json(),
+  );
+  const org = sql(
+    `SELECT organization_party_id FROM tenant WHERE tenant_id=${q(signup.tenantId)}`,
+  );
+  fixtures.push({ org, tenantId: signup.tenantId });
+  return { email, api: await client(email) };
+}
+test.afterAll(async () => {
+  for (const context of contexts) await context.dispose();
+  for (const fixture of fixtures) {
+    const users = sql(
+      `SELECT user_id FROM membership WHERE organization_party_id=${q(fixture.org)}`,
+    )
+      .split("\n")
+      .filter(Boolean);
+    for (const table of [
+      "visit_amendment",
+      "allocation",
+      "refund",
+      "receipt",
+      "charge_item",
+      "invoice_line",
+      "invoice",
+      "service_definition",
+      "visit",
+      "appointment",
+      "doctor_schedule",
+      "patient",
+      "request_key",
+      "audit_event",
+      "membership",
+    ])
+      sql(`DELETE FROM ${table} WHERE organization_party_id=${q(fixture.org)}`);
+    sql(
+      `DELETE FROM tenant WHERE tenant_id=${q(fixture.tenantId)}; DELETE FROM clinic WHERE organization_party_id=${q(fixture.org)}`,
+    );
+    for (const id of users)
+      sql(
+        `DELETE FROM user_login_history WHERE user_id=${q(id)}; DELETE FROM user_password_history WHERE user_id=${q(id)}; DELETE FROM user_account WHERE user_id=${q(id)}`,
+      );
+  }
+});
+test("one full-page bill save issues the invoice and payment; Billing has only Invoices and Accounts", async ({
+  page,
+  browser,
+}) => {
+  test.setTimeout(240000);
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  const a = await tenant("a"),
+    b = await tenant("b");
+  const p = ok(
+    await a.api.action("patient.save", {
+      name: "QA simple bill patient",
+      phone: "0000000000",
+      birthDate: "1990-01-15",
+      sex: "Unknown",
+    }),
+  );
+  const service = ok(
+    await a.api.action("service.save", {
+      name: "QA root canal",
+      unit: "tooth",
+      unitPrice: 20000,
+    }),
+  );
+  ok(
+    await a.api.action("receipt.create", {
+      patientId: p.id,
+      amount: 2000,
+      method: "Cash",
+    }),
+  );
+  ok(
+    await a.api.action("charge.create", {
+      patientId: p.id,
+      lines: [
+        { description: "QA existing charge", unitPrice: 500, quantity: 1 },
+      ],
+    }),
+  );
+  for (const payload of [
+    {
+      patientId: p.id,
+      lines: [{ description: "QA invalid", unitPrice: 100, quantity: 1 }],
+      paymentAmount: -1,
+    },
+    {
+      patientId: p.id,
+      lines: [{ description: "QA invalid", unitPrice: 100, quantity: 1 }],
+      paymentAmount: 1,
+      paymentMethod: "Invalid",
+    },
+    {
+      patientId: p.id,
+      lines: [{ description: "QA invalid", unitPrice: 100, quantity: 1 }],
+      useAdvance: "yes",
+    },
+  ])
+    denied(await a.api.action("invoice.checkout", payload));
+  denied(
+    await b.api.action("invoice.checkout", {
+      patientId: p.id,
+      lines: [{ description: "Foreign", unitPrice: 1, quantity: 1 }],
+      paymentAmount: 1,
+      paymentMethod: "Cash",
+    }),
+  );
+  expect((await a.api.state()).invoices).toHaveLength(0);
+  expect((await a.api.state()).receipts).toHaveLength(1);
+  await page.goto("/");
+  await page.getByLabel("Username", { exact: true }).fill(a.email);
+  await page.getByLabel("Password", { exact: true }).fill(password);
+  await submitSignIn(page);
+  await expect(
+    page.getByRole("heading", { name: "Overview", exact: true }),
+  ).toBeVisible();
+  await page.getByRole("link", { name: "Billing", exact: true }).click();
+  await expect(
+    page.getByRole("heading", { name: "Invoices", exact: true }),
+  ).toBeVisible();
+  await expect(page.locator(".billing-subnav a")).toHaveText([
+    "Invoices",
+    "Accounts",
+  ]);
+  const nav = page.getByRole("navigation", { name: "Main navigation" });
+  await expect(
+    nav.getByRole("link", { name: "Payments", exact: true }),
+  ).toHaveCount(0);
+  await page.getByRole("button", { name: "Hide menu", exact: true }).click();
+  await expect(page.locator(".sidebar")).toBeHidden();
+  await expect(page.locator(".sidebar")).toHaveAttribute("aria-hidden", "true");
+  await expect(
+    page.getByRole("button", { name: "Show menu", exact: true }),
+  ).toHaveAttribute("aria-expanded", "false");
+  await expect
+    .poll(() =>
+      page.locator(".app-shell").evaluate((el) => el.getBoundingClientRect().x),
+    )
+    .toBe(0);
+  await page.reload();
+  await expect(
+    page.getByRole("button", { name: "Show menu", exact: true }),
+  ).toBeVisible();
+  await page.screenshot({
+    path: "output/qa/menu-hidden.png",
+    animations: "disabled",
+  });
+  await page.getByRole("button", { name: "Show menu", exact: true }).click();
+  await expect(page.locator(".sidebar")).toBeVisible();
+  await page.getByRole("button", { name: "Create bill", exact: true }).click();
+  await expect(page).toHaveURL(/\/billing\/invoices\/new$/);
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.locator("#bill-form")).toBeVisible();
+  await page
+    .getByRole("combobox", { name: "Patient", exact: true })
+    .selectOption(p.id);
+  await page
+    .getByRole("combobox", { name: "Treatment / medicine", exact: true })
+    .selectOption(service.id);
+  await page
+    .getByLabel("Amount received now (₹)", { exact: true })
+    .fill("10000");
+  await expect(page.locator("#draft-total")).toHaveText("₹20,000.00");
+  await expect(page.locator("#bill-advance")).toHaveText("₹2,000.00");
+  await expect(page.locator("#bill-due")).toHaveText("₹8,000.00");
+  // Refreshing data while the full-page form is open must preserve reviewed values.
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(
+    page.getByLabel("Amount received now (₹)", { exact: true }),
+  ).toHaveValue("10000");
+  await expect(page.locator("#bill-due")).toHaveText("₹8,000.00");
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await page.screenshot({
+    path: "output/qa/create-bill-full-page.png",
+    fullPage: true,
+    animations: "disabled",
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  ).toBe(true);
+  await page.screenshot({
+    path: "output/qa/create-bill-full-page-mobile.png",
+    fullPage: true,
+    animations: "disabled",
+  });
+  await page.getByRole("button", { name: "Save bill", exact: true }).click();
+  await expect(
+    page.locator(".invoice-detail-page .bill-preview"),
+  ).toContainText("Due: ₹8,000.00");
+  let state = await a.api.state();
+  const invoice = state.invoices.find((i) => Number(i.total) === 20000);
+  expect(invoice.status).toBe("Issued");
+  expect(Number(invoice.paid)).toBe(12000);
+  expect(Number(invoice.due)).toBe(8000);
+  expect(state.receipts).toHaveLength(2);
+  expect(Number(state.balances[p.id].advance)).toBe(0);
+  expect(Number(state.balances[p.id].billable)).toBe(500);
+  await page.emulateMedia({ media: "print" });
+  await expect(page.locator(".bill-preview")).toBeVisible();
+  await page.pdf({
+    path: "output/qa/simple-bill.pdf",
+    format: "A4",
+    printBackground: true,
+  });
+  await page.emulateMedia({ media: "screen" });
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await page.getByRole("link", { name: "Open account", exact: true }).click();
+  await page.getByRole("button", { name: "Create bill", exact: true }).click();
+  await expect(page.locator("#bill-lines .item")).toHaveCount(0);
+  await expect(page.locator("#draft-total")).toHaveText("₹500.00");
+  await page.getByLabel("Amount received now (₹)", { exact: true }).fill("500");
+  await page.getByRole("button", { name: "Save bill", exact: true }).click();
+  await expect(
+    page.locator(".invoice-detail-page .bill-preview"),
+  ).toContainText("₹500.00");
+  state = await a.api.state();
+  expect(state.invoices.find((i) => Number(i.total) === 500).status).toBe(
+    "Issued",
+  );
+  expect(Number(state.invoices.find((i) => Number(i.total) === 500).due)).toBe(
+    0,
+  );
+  expect(Number(state.balances[p.id].billable)).toBe(0);
+  await page
+    .locator(".page-head")
+    .getByRole("link", { name: "Back to invoices", exact: true })
+    .click();
+  await page.getByRole("button", { name: "Create bill", exact: true }).click();
+  await page
+    .getByRole("combobox", { name: "Patient", exact: true })
+    .selectOption(p.id);
+  await page
+    .getByRole("textbox", { name: "Item description", exact: true })
+    .fill("QA unpaid bill");
+  await page
+    .getByRole("spinbutton", { name: "Unit price", exact: true })
+    .fill("100");
+  await page.getByRole("button", { name: "Save bill", exact: true }).click();
+  await expect(
+    page.locator(".invoice-detail-page .bill-preview"),
+  ).toContainText("Due: ₹100.00");
+  const unpaid = (await a.api.state()).invoices.find(
+    (i) => Number(i.total) === 100,
+  );
+  expect(unpaid.status).toBe("Issued");
+  expect(Number(unpaid.paid)).toBe(0);
+  // Billing managers can choose a visit rate without rewriting the treatment master.
+  await page
+    .locator(".page-head")
+    .getByRole("link", { name: "Back to invoices", exact: true })
+    .click();
+  await page.getByRole("button", { name: "Create bill", exact: true }).click();
+  await page
+    .getByRole("combobox", { name: "Patient", exact: true })
+    .selectOption(p.id);
+  await page
+    .getByRole("combobox", { name: "Treatment / medicine", exact: true })
+    .selectOption(service.id);
+  await expect(
+    page.getByRole("spinbutton", { name: "Unit price", exact: true }),
+  ).toBeEditable();
+  await page
+    .getByRole("spinbutton", { name: "Unit price", exact: true })
+    .fill("15000");
+  await page
+    .getByLabel("Amount received now (₹)", { exact: true })
+    .fill("10000");
+  await expect(page.locator("#draft-total")).toHaveText("₹15,000.00");
+  await expect(page.locator("#bill-due")).toHaveText("₹5,000.00");
+  await page.screenshot({
+    path: "output/qa/edit-bill-rate.png",
+    fullPage: true,
+    animations: "disabled",
+  });
+  await page.getByRole("button", { name: "Save bill", exact: true }).click();
+  await expect(
+    page.locator(".invoice-detail-page .bill-preview"),
+  ).toContainText("Due: ₹5,000.00");
+  state = await a.api.state();
+  const override = state.invoices.find((i) => Number(i.total) === 15000);
+  const overriddenLine = state.lines.find(
+    (line) => line.invoiceId === override.invoiceId,
+  );
+  expect(Number(overriddenLine.unitPrice)).toBe(15000);
+  expect(Number(overriddenLine.catalogueUnitPrice)).toBe(20000);
+  expect(
+    Number(
+      state.services.find((item) => item.serviceId === service.id).unitPrice,
+    ),
+  ).toBe(20000);
+  for (const unitPrice of [-1, "invalid", "1.001", 100000000])
+    denied(
+      await a.api.action("invoice.checkout", {
+        patientId: p.id,
+        lines: [
+          {
+            serviceId: service.id,
+            catalogueUnitPrice: 20000,
+            unitPrice,
+            quantity: 1,
+          },
+        ],
+      }),
+    );
+  denied(
+    await a.api.action("invoice.checkout", {
+      patientId: p.id,
+      lines: [
+        {
+          serviceId: service.id,
+          catalogueUnitPrice: 19000,
+          unitPrice: 15000,
+          quantity: 1,
+        },
+      ],
+    }),
+  );
+  // Replayed checkout produces one invoice and one receipt, including on concurrent attempts.
+  const key = crypto.randomUUID(),
+    payload = {
+      patientId: p.id,
+      lines: [
+        { description: "QA retry-safe bill", unitPrice: 1000, quantity: 1 },
+      ],
+      paymentAmount: 250,
+      paymentMethod: "UPI",
+      useAdvance: false,
+    };
+  const responses = await Promise.all([
+    a.api.action("invoice.checkout", payload, key),
+    a.api.action("invoice.checkout", payload, key),
+  ]);
+  responses.forEach(ok);
+  expect(responses[0].id).toBe(responses[1].id);
+  state = await a.api.state();
+  expect(
+    state.invoices.filter((i) => i.invoiceId === responses[0].id),
+  ).toHaveLength(1);
+  expect(
+    Number(state.invoices.find((i) => i.invoiceId === responses[0].id).due),
+  ).toBe(750);
+  expect(state.receipts.filter((r) => Number(r.amount) === 250)).toHaveLength(
+    1,
+  );
+  const surplus = ok(
+    await a.api.action("invoice.checkout", {
+      patientId: p.id,
+      lines: [{ description: "QA overpayment", unitPrice: 100, quantity: 1 }],
+      paymentAmount: 150,
+      paymentMethod: "Cash",
+      useAdvance: false,
+    }),
+  );
+  state = await a.api.state();
+  expect(
+    Number(state.invoices.find((i) => i.invoiceId === surplus.id).due),
+  ).toBe(0);
+  expect(Number(state.balances[p.id].advance)).toBe(50);
+  ok(
+    await a.api.action("staff.create", {
+      username: `${prefix}-reader`,
+      password,
+      displayName: "QA bill reader",
+      role: "RECEPTION",
+      permissions: ["billing.view"],
+    }),
+  );
+  const reader = await client(`${prefix}-reader`);
+  denied(await reader.action("invoice.checkout", payload));
+  denied(
+    await reader.action("invoice.checkout", {
+      patientId: p.id,
+      lines: [
+        {
+          serviceId: service.id,
+          catalogueUnitPrice: 20000,
+          unitPrice: 15000,
+          quantity: 1,
+        },
+      ],
+    }),
+  );
+  const context = await browser.newContext();
+  try {
+    const view = await context.newPage();
+    await view.goto("/");
+    await view.getByLabel("Username", { exact: true }).fill(`${prefix}-reader`);
+    await view.getByLabel("Password", { exact: true }).fill(password);
+    await submitSignIn(view);
+    await expect(
+      view.getByRole("heading", { name: "Patients", exact: true }),
+    ).toBeVisible();
+    await view.goto("/#/billing/invoices/new");
+    await expect(
+      view.getByRole("heading", {
+        name: "Billing access restricted",
+        exact: true,
+      }),
+    ).toBeVisible();
+    await expect(
+      view.getByRole("button", { name: "Save bill", exact: true }),
+    ).toHaveCount(0);
+  } finally {
+    await context.close();
+  }
+  expect(errors).toEqual([]);
+});

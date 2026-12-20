@@ -347,6 +347,8 @@ test("owner assigns View and Manage modules; reads, writes, live revocation and 
       "Appointments",
       "Clinical history",
       "Clinic settings",
+      "Treatments",
+      "Medicines",
     ])
       await expect(
         staffPage.getByRole("link", { name, exact: true }),
@@ -364,9 +366,7 @@ test("owner assigns View and Manage modules; reads, writes, live revocation and 
     await expect(
       staffPage.getByRole("heading", { name: "Next appointment", exact: true }),
     ).toHaveCount(0);
-    await staffPage
-      .getByRole("link", { name: "Billing & dues", exact: true })
-      .click();
+    await staffPage.getByRole("link", { name: "Billing", exact: true }).click();
     await expect(
       staffPage.getByRole("button", { name: "Create bill", exact: true }),
     ).toHaveCount(0);
@@ -441,7 +441,7 @@ test("owner assigns View and Manage modules; reads, writes, live revocation and 
       }),
     ).toBeVisible();
     await expect(
-      staffPage.getByRole("link", { name: "Billing & dues", exact: true }),
+      staffPage.getByRole("link", { name: "Billing", exact: true }),
     ).toHaveCount(0);
     // Permission revocation also applies to replayed requests.
     const key = crypto.randomUUID();
@@ -470,6 +470,9 @@ test("owner assigns View and Manage modules; reads, writes, live revocation and 
       "visits",
       "amendments",
       "schedules",
+      "charges",
+      "services",
+      "medicines",
       "invoices",
       "lines",
       "receipts",
