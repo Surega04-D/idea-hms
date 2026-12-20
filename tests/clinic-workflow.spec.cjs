@@ -440,6 +440,31 @@ test("patient → appointment → clinical history → credit bill → receipt, 
   });
   expect([401, 403]).toContain(noCsrf.status());
   expect((await administrator.state()).clinic.name).toBe("QA test clinic");
+  const details = { name: "QA test clinic", phone: "", address: "" };
+  expect(
+    no(await administrator.action("clinic.save", { ...details, pincode: "12ab" })).error,
+  ).toContain("6-digit pincode");
+  expect(
+    no(await administrator.action("clinic.save", { ...details, clinicType: "Hotel" })).error,
+  ).toContain("clinic type");
+  expect(
+    no(await administrator.action("clinic.save", { ...details, gstNumber: "33ABC" })).error,
+  ).toContain("GST number");
+  ok(
+    await administrator.action("clinic.save", {
+      ...details,
+      pincode: "638301",
+      clinicType: "Clinic",
+      description: "QA description",
+      gstNumber: "33abcde1234f1z5",
+    }),
+  );
+  expect((await administrator.state()).clinic).toMatchObject({
+    pincode: "638301",
+    clinicType: "Clinic",
+    description: "QA description",
+    gstNumber: "33ABCDE1234F1Z5",
+  });
   const unauth = await request.newContext({ baseURL });
   expect((await unauth.get("/state")).status()).toBe(401);
   await unauth.dispose();
