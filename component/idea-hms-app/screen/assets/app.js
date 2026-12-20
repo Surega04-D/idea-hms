@@ -1,6 +1,6 @@
 // idea HMS: a small Moqui-backed clinic workspace. All records come from the server.
 import "./loading.js?v=0.2.0-r1";
-import { createAuthViews } from "./auth-ui.js?v=0.2.0-r1";
+import { createAuthViews } from "./auth-ui.js?v=0.2.0-care-login3";
 const $ = (s, root = document) => root.querySelector(s);
 const $$ = (s, root = document) => [...root.querySelectorAll(s)];
 const esc = (v = "") =>
@@ -396,11 +396,11 @@ function layout(body, active) {
       <div class="user-menu"><button class="account-menu" data-action="change-password" aria-label="Change password" title="${esc(state.user.name)} · Change password">${avatar(state.user.name, "tiny")}<span class="account-copy"><strong>${esc(state.user.name)}</strong><small>${esc(roleLabel(state.user.role))}</small></span></button><button class="btn ghost icon" data-action="logout" aria-label="Sign out" title="Sign out">${icon("logout", 15)}</button></div></div>
     </aside>
     <main class="app-shell"><header class="topbar">
-      <button class="btn navigation-menu mobile-menu" data-action="sidebar-toggle" aria-label="Toggle navigation" aria-controls="clinic-sidebar">${icon("menu", 17)}<span>Menu</span></button>
-      <button class="btn navigation-menu desktop-menu" data-action="sidebar-toggle" aria-label="Hide menu" aria-controls="clinic-sidebar">${icon("menu", 17)}<span>Menu</span></button>
+      <button class="btn navigation-menu mobile-menu plain-sidebar-control" data-action="sidebar-toggle" aria-label="Toggle navigation" aria-controls="clinic-sidebar">${icon("chevron", 20)}</button>
+      <button class="btn navigation-menu desktop-menu plain-sidebar-control" data-action="sidebar-toggle" aria-label="Hide menu" aria-controls="clinic-sidebar">${icon("chevron", 20)}</button>
       <span class="top-divider"></span><a class="clinic-switcher" href="#/${home}">${icon(platform ? "shield" : "clinic", 18)}${esc(state.clinic.name)}${icon("down", 13)}</a>
-      ${!platform && canView("patients") ? `<button class="global-search" data-action="search" aria-label="Search patients">${icon("search", 15)}<span>Search patients…</span><kbd>Ctrl K</kbd></button>` : '<span class="spacer"></span>'}
-      <span class="today">${day(new Date())}</span>${avatar(state.user.name, "tiny")}
+      <span class="spacer"></span>
+      <span class="today">${day(new Date())}</span>
     </header><div class="content">${body}</div></main>`;
   applySidebarState();
 }
@@ -484,7 +484,7 @@ function patientsPage(historyOnly = false) {
       .includes(patientQuery.toLowerCase()),
   );
   layout(
-    `${heading(historyOnly ? "Clinical history" : "Patients", historyOnly ? "Every consultation, connected to the patient." : "One patient record for appointments, care and billing.", !historyOnly && canManage("patients") ? button("Register patient", "patient-new", "", "primary", "plus") : "")}<section class="card"><div class="toolbar"><div class="search-input">${icon("search", 15)}<input id="patient-search" type="search" placeholder="Search name, phone or patient ID" value="${esc(patientQuery)}" aria-label="Search patient records"></div><span class="spacer"></span><span class="muted small">${list.length} patients</span></div><div id="patient-results">${patientRows(list, historyOnly)}</div><div class="table-footer"><span>Your clinic's patient directory</span><span>Patient records are shared across visits</span></div></section>`,
+    `${heading(historyOnly ? "Clinical history" : "Patients", historyOnly ? "Every consultation, connected to the patient." : "One patient record for appointments, care and billing.", !historyOnly && canManage("patients") ? button("Register patient", "patient-new", "", "primary", "plus") : "")}<section class="card"><div class="toolbar"><div class="search-input">${icon("search", 15)}<input id="patient-search" type="search" placeholder="Search name, phone or patient ID" value="${esc(patientQuery)}" aria-label="Search patient records"></div><span class="spacer"></span><span class="muted small">${list.length} ${list.length === 1 ? "patient" : "patients"}</span></div><div id="patient-results">${patientRows(list, historyOnly)}</div><div class="table-footer"><span>Your clinic's patient directory</span><span>Patient records are shared across visits</span></div></section>`,
     historyOnly ? "history" : "patients",
   );
 }
@@ -499,7 +499,7 @@ function patientRows(list, historyOnly) {
         ? button("Register patient", "patient-new", "", "primary", "plus")
         : "",
     );
-  return `<div class="table-wrap"><table><thead><tr><th>Patient</th><th>Phone</th>${historyOnly || canView("appointments") ? `<th>Last ${historyOnly ? "consultation" : "appointment"}</th>` : ""}${canBilling() ? '<th class="right">Amount due</th>' : ""}<th class="right">Actions</th></tr></thead><tbody>${[
+  return `<div class="table-wrap"><table class="patient-directory-table"><thead><tr><th>Patient</th><th>Phone</th>${historyOnly || canView("appointments") ? `<th>Last ${historyOnly ? "consultation" : "appointment"}</th>` : ""}${canBilling() ? '<th class="right">Amount due</th>' : ""}<th class="patient-actions-heading" scope="col" aria-label="Patient options"></th></tr></thead><tbody>${[
     ...list,
   ]
     .sort((a, b) => a.name.localeCompare(b.name))
@@ -511,7 +511,7 @@ function patientRows(list, historyOnly) {
             toDate(b.startedAt || b.startsAt) -
             toDate(a.startedAt || a.startsAt),
         )[0];
-      return `<tr><td><a href="#/patients/${p.patientId}/${historyOnly ? "history" : "profile"}">${patientName(p)}</a></td><td>${esc(p.phone)}</td>${historyOnly || canView("appointments") ? `<td>${last ? esc(day(last.startedAt || last.startsAt)) : '<span class="muted">No visits yet</span>'}</td>` : ""}${canBilling() ? `<td class="right mono">${money(balance(p.patientId).due)}</td>` : ""}<td class="right">${canManage("appointments") && !historyOnly ? button("Book", "book", p.patientId, "small", "calendar") : ""} <a class="text-btn" href="#/patients/${p.patientId}/${historyOnly ? "history" : "profile"}">${historyOnly ? "View history" : "Open patient"} ${icon("chevron", 12)}</a></td></tr>`;
+      return `<tr><td><a href="#/patients/${p.patientId}/${historyOnly ? "history" : "profile"}">${patientName(p)}</a></td><td>${esc(p.phone)}</td>${historyOnly || canView("appointments") ? `<td>${last ? esc(day(last.startedAt || last.startsAt)) : '<span class="muted">No visits yet</span>'}</td>` : ""}${canBilling() ? `<td class="right mono">${money(balance(p.patientId).due)}</td>` : ""}<td class="patient-actions-cell"><div class="patient-row-actions">${canManage("appointments") && !historyOnly ? button("Book", "book", p.patientId, "small", "calendar") : ""} <a class="text-btn" href="#/patients/${p.patientId}/${historyOnly ? "history" : "profile"}">${historyOnly ? "View history" : "Open patient"} ${icon("chevron", 12)}</a></div></td></tr>`;
     })
     .join("")}</tbody></table></div>`;
 }
