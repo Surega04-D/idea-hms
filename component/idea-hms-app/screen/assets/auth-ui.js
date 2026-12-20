@@ -1,4 +1,4 @@
-import "./auth-motion.js?v=0.2.0-r1";
+import "./auth-motion.js?v=0.2.0-care-login3";
 
 export function createAuthViews({
   api,
@@ -15,21 +15,22 @@ export function createAuthViews({
   let signupKey = crypto.randomUUID();
   let loginPrefill = "";
   function frame(content, signup = false) {
-    document.documentElement.classList.remove("sidebar-collapsed");
+    document.documentElement.classList.remove(
+      "sidebar-collapsed",
+      "navigation-hidden",
+    );
     document.body.classList.add("auth-page");
     document.body.classList.remove("mobile-navigation-open");
     app().innerHTML = `<main class="login-shell auth-shell"><div class="auth-surface">
       <idea-auth-field></idea-auth-field>
-      <section class="login-art">
-        <a class="auth-brand" href="#/sign-in" aria-label="idea HMS sign in">${brand()}<p class="powered">IDEASTONE TECHNOLOGIES</p></a>
-        <div class="auth-story"><div class="eyebrow">A LITTLE SIMPLER. A LOT MORE CONNECTED.</div>
-          <h1>Every patient.<br>Every visit.<br>One clear view.</h1>
-          <p>A considered workspace for your clinic.<br>Appointments, care history and billing, together.</p>
-          <div class="auth-illustration" aria-hidden="true"><idea-diamond class="auth-hero-mark"></idea-diamond><p class="auth-illustration-caption"><strong>Care, connected.</strong><br>Built around<br>your clinic.</p></div>
-        </div><footer>Your clinic. Your team. Your own workspace.<br>idea HMS by Ideastone Technologies.</footer>
+      <section class="auth-foreground" aria-label="${signup ? "Create clinic account" : "Clinic sign in"}">
+        <a class="auth-brand" href="#/sign-in" aria-label="idea HMS sign in">${brand()}</a>
+        <p class="auth-tagline">Your clinic workspace</p>
+        <div class="auth-card-shell"><div class="auth-card ${signup ? "signup-card" : ""}">${content}</div></div>
+        <p class="auth-page-note">Appointments, patient records and billing, together.</p>
       </section>
-      <section class="login-panel"><div class="auth-card ${signup ? "signup-card" : ""}"><div class="mini-brand">${brand()}</div>${content}</div></section>
-    </div></main>`;
+      <p class="auth-credit">Built for your clinic. By Ideastone Technologies.</p>
+    </div><footer class="auth-footer"><span>idea <b>HMS</b></span><i aria-hidden="true"></i><span>IDEASTONE TECHNOLOGIES</span></footer></main>`;
   }
   const errorBox = () =>
     '<div id="auth-error" role="alert" aria-live="polite"></div>';
@@ -39,8 +40,8 @@ export function createAuthViews({
   };
   function signIn(error = "", email = loginPrefill) {
     document.title = "Sign in · idea HMS";
-    frame(`<form class="login-form" id="login-form"><div class="auth-kicker">${icon("shield", 12)} YOUR SECURE WORKSPACE</div>
-      <h2>Welcome back</h2><p class="auth-description">Sign in to your clinic or SaaS admin workspace.</p>${errorBox()}
+    frame(`<form class="login-form" id="login-form"><div class="auth-card-symbol" aria-hidden="true">${icon("clinic", 24)}</div>
+      <h2>Welcome back</h2><p class="auth-description">Sign in to your clinic workspace.</p>${errorBox()}
       <div class="form-stack">${field("Username", "username", email, "text", 'required autocomplete="username" placeholder="Owner email or staff username" maxlength="200"')}
       ${field("Password", "password", "", "password", 'required autocomplete="current-password" placeholder="Enter your password" maxlength="200"')}
       <button class="btn primary" type="submit">Sign in ${icon("arrow", 16)}</button></div>

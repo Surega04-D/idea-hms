@@ -126,10 +126,13 @@ test("tenant self-registration, isolation, SaaS access controls and persistent s
     "cross",
   );
   expect(
-    await page
-      .locator(".auth-hero-mark")
-      .evaluate((el) => el.getAnimations({ subtree: true }).length),
-  ).toBeGreaterThan(0);
+    await page.locator(".auth-canvas").evaluate((canvas) => {
+      const pixels = canvas
+        .getContext("2d")
+        .getImageData(0, 0, canvas.width, canvas.height).data;
+      return pixels.some((value, index) => index % 4 === 3 && value > 0);
+    }),
+  ).toBe(true);
   await page.screenshot({ path: "output/qa/sign-in-v02.png", fullPage: true });
   await page.emulateMedia({ reducedMotion: "reduce" });
   await expect(page.locator("idea-auth-field")).toHaveAttribute(
@@ -137,10 +140,13 @@ test("tenant self-registration, isolation, SaaS access controls and persistent s
     "static",
   );
   expect(
-    await page
-      .locator(".auth-hero-mark")
-      .evaluate((el) => el.getAnimations({ subtree: true }).length),
-  ).toBe(0);
+    await page.locator(".auth-canvas").evaluate((canvas) => {
+      const pixels = canvas
+        .getContext("2d")
+        .getImageData(0, 0, canvas.width, canvas.height).data;
+      return pixels.some((value, index) => index % 4 === 3 && value > 0);
+    }),
+  ).toBe(false);
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await page.getByRole("link", { name: "Create account", exact: true }).click();
   await page

@@ -2183,3 +2183,70 @@ body:not(.auth-page) :is(.app-shell, .drawer) :is(strong, b) {
 .billing-subnav[hidden] {
   display: none;
 }
+
+/* Compact chevron chosen for sidebar hide/show. */
+.topbar .plain-sidebar-control {
+  width: 36px;
+  height: 36px;
+  min-height: 36px;
+  padding: 8px;
+  border: 0;
+  background: transparent;
+  border-radius: 6px;
+  box-shadow: none;
+  color: #607d92;
+}
+.topbar .plain-sidebar-control:hover {
+  background: #edf5fa;
+  color: #254e6b;
+}
+.plain-sidebar-control svg {
+  transition: transform 160ms ease;
+}
+.plain-sidebar-control[aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+.patient-directory-table th,
+.patient-directory-table td {
+  vertical-align: middle;
+}
+.patient-directory-table .patient-actions-heading {
+  text-align: left;
+  width: 1%;
+}
+.patient-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: nowrap;
+}
+/* Both row actions share the same box and text baseline. */
+.patient-row-actions > :is(.btn, .text-btn) {
+  height: 36px;
+  min-height: 36px;
+  font-size: var(--type-dense);
+  line-height: 20px;
+  align-items: center;
+}
+.patient-row-actions > :is(.btn, .text-btn) svg {
+  flex-shrink: 0;
+}
+.patient-row-actions .text-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 36px;
+  white-space: nowrap;
+}
+@media (max-width: 760px) {
+  .topbar .plain-sidebar-control {
+    width: 44px;
+    height: 44px;
+    min-height: 44px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .plain-sidebar-control svg {
+    transition: none;
+  }
+}
