@@ -18,6 +18,7 @@
     <field name="userId" type="id" is-pk="true"/>
     <field name="role" type="text-short"/>
     <field name="displayName" type="text-medium"/>
+    <field name="permissionsJson" type="text-long"/>
     <field name="active" type="text-indicator" default="'Y'"/>
     <relationship type="one" related="idea.hms.Clinic"/>
   </entity>

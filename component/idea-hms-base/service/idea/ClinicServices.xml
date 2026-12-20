@@ -10,12 +10,17 @@
       def rows = { String type -> ec.entity.find('idea.hms.'+type).condition('organizationPartyId',org).disableAuthz().useCache(false).list().collect { new LinkedHashMap(it) } }
       // Only whitelisted presentation fields leave this endpoint. No user account/password records.
       def clean = { Map row, List fields -> row.subMap(fields) }
-      boolean clinical = access.role in ['OWNER','DOCTOR']
-      boolean billing = access.role in ['OWNER','RECEPTION']
+      def has = { String permission -> access.permissions.contains(permission) }
+      boolean clinical = has('clinical.view')
+      boolean billing = has('billing.view')
       def clinic = ec.entity.find('idea.hms.Clinic').condition('organizationPartyId',org).disableAuthz().one()
-      def patients = rows('Patient').collect { clean(it,['patientId','mrn','name','birthDate','sex','phone','address','createdAt']) }
-      def members = rows('Membership').findAll { it.active == 'Y' }.collect { clean(it,['userId','displayName','role']) }
-      def appointments = rows('Appointment').collect { clean(it,['appointmentId','patientId','doctorUserId','startsAt','endsAt','reason','status']) }
+      def patients = has('patients.view') ? rows('Patient').collect { clean(it,['patientId','mrn','name','birthDate','sex','phone','address','createdAt']) } : []
+      def members = has('patients.view') || access.role == 'OWNER' ? rows('Membership').findAll { it.active == 'Y' }.collect {
+        def presented=clean(it,['userId','displayName','role'])
+        if (access.role == 'OWNER') presented.permissions=ec.service.sync().name('idea.SecurityServices.resolve#Permissions').parameters([role:it.role,permissionsJson:it.permissionsJson]).call().permissions
+        presented
+      } : []
+      def appointments = has('appointments.view') ? rows('Appointment').collect { clean(it,['appointmentId','patientId','doctorUserId','startsAt','endsAt','reason','status']) } : []
       def visits = clinical ? rows('Visit').collect { clean(it,['visitId','patientId','appointmentId','doctorUserId','status','complaints','history','allergies','vitals','diagnosis','prescription','plan','followUp','startedAt','completedAt']) } : []
       def amendments = clinical ? rows('VisitAmendment').collect { clean(it,['amendmentId','visitId','userId','note','createdAt']) } : []
       def invoices = billing ? rows('Invoice') : []
@@ -25,7 +30,8 @@
       def refunds = billing ? rows('Refund') : []
       def sum = { list -> list.sum { it.amount ?: BigDecimal.ZERO } ?: BigDecimal.ZERO }
       def balances = [:]
-      patients.each { p ->
+      def balancePatients = billing ? patients : []
+      balancePatients.each { p ->
         def inv = invoices.findAll { it.patientId == p.patientId && it.status == 'Issued' }
         def rec = receipts.findAll { it.patientId == p.patientId }
         def ref = refunds.findAll { it.patientId == p.patientId }
@@ -35,7 +41,7 @@
         balances[p.patientId] = [billed:gross,received:received,due:gross-paid,advance:received-paid]
       }
       invoices.each { inv -> inv.paid = sum(allocations.findAll { it.invoiceId == inv.invoiceId }); inv.due = inv.status == 'Issued' ? inv.total-inv.paid : BigDecimal.ZERO }
-      result = [ok:true,mode:'clinic',user:[userId:ec.user.userId,name:access.displayName,role:access.role,isPlatformAdmin:access.isPlatformAdmin],clinic:clean(new LinkedHashMap(clinic),['name','phone','address','description','clinicType','pincode','gstNumber']),patients:patients,members:members,appointments:appointments,visits:visits,amendments:amendments,schedules:rows('DoctorSchedule'),invoices:invoices,lines:lines,receipts:receipts,refunds:refunds,balances:balances,
+      result = [ok:true,mode:'clinic',user:[userId:ec.user.userId,name:access.displayName,role:access.role,permissions:access.permissions,isPlatformAdmin:access.isPlatformAdmin],clinic:clean(new LinkedHashMap(clinic),['name','phone','address','description','clinicType','pincode','gstNumber']),patients:patients,members:members,appointments:appointments,visits:visits,amendments:amendments,schedules:has('appointments.view') || access.role == 'OWNER' ? rows('DoctorSchedule') : [],invoices:invoices,lines:lines,receipts:receipts,refunds:refunds,balances:balances,
         audit:access.role == 'OWNER' ? rows('AuditEvent').sort { a,b -> b.createdAt <=> a.createdAt }.take(100).collect { clean(it,['action','targetId','userId','createdAt']) } : []]
       ec.entity.makeValue('idea.hms.AuditEvent').setAll([auditEventId:UUID.randomUUID().toString(),organizationPartyId:org,userId:ec.user.userId,action:clinical ? 'clinical.workspace.read' : 'workspace.read',createdAt:ec.user.nowTimestamp]).create()
     ]]></script></actions>
@@ -58,6 +64,18 @@
       // The clinic row is a database lock, shared across workers, serializing clinic writes.
       // This protects scheduling overlaps, receipt allocation and sequential numbers together.
       def clinic = ec.entity.find('idea.hms.Clinic').condition('organizationPartyId',org).disableAuthz().useCache(false).forUpdate(true).one()
+      // Re-read grants after taking the shared write lock, so a concurrent revocation wins.
+      member=ec.service.sync().name('idea.SecurityServices.get#Access').call().membership
+      if (member.organizationPartyId != org) fail('Your clinic access changed. Sign in again.')
+      role=member.role
+      def actionPermissions=[
+        'patient.save':'patients.manage',
+        'appointment.book':'appointments.manage','appointment.reschedule':'appointments.manage','appointment.status':'appointments.manage',
+        'visit.start':'clinical.manage','visit.save':'clinical.manage','visit.amend':'clinical.manage',
+        'invoice.create':'billing.manage','invoice.issue':'billing.manage','receipt.create':'billing.manage','advance.apply':'billing.manage'
+      ]
+      if (actionPermissions[action] && !member.permissions.contains(actionPermissions[action])) fail('You do not have permission for this module action.')
+      if (action in ['invoice.cancel','refund.create','schedule.save','clinic.save','staff.create','staff.update','staff.disable']) allow(['OWNER'])
       if (!requestKey || requestKey.length() > 80) fail('A valid request key is required.')
       // Never retain an additional digest of password material in the request ledger.
       def fingerprintPayload=new LinkedHashMap(payload)
@@ -117,10 +135,16 @@
         }
         if (budget > 0) fail('The available advance changed. Please try again.')
       }
+      def staffPermissions = { String staffRole ->
+        if (!payload.containsKey('permissions')) return null
+        def catalog=ec.service.sync().name('idea.SecurityServices.resolve#Permissions').parameters([role:staffRole]).call().catalog
+        if (!(payload.permissions instanceof List) || payload.permissions.any { !(it instanceof String) || !(it in catalog) }) fail('Choose valid module permissions.')
+        def selected=ec.service.sync().name('idea.SecurityServices.resolve#Permissions').parameters([role:staffRole,permissionsJson:groovy.json.JsonOutput.toJson(payload.permissions)]).call().permissions
+        groovy.json.JsonOutput.toJson(selected)
+      }
       String target
       switch (action) {
         case 'patient.save': {
-          allow(['OWNER','RECEPTION'])
           def fields = [name:text('name',200,true),phone:text('phone',30,true),sex:text('sex',20,true),address:text('address',2000),birthDate:date(payload.birthDate)]
           if (!(fields.sex in ['Female','Male','Other','Unknown'])) fail('Choose a valid sex.')
           if (fields.birthDate.after(new java.util.Date())) fail('Birth date must not be in the future.')
@@ -135,7 +159,6 @@
         }
         case 'appointment.book':
         case 'appointment.reschedule': {
-          allow(['OWNER','RECEPTION'])
           def patient = get('Patient','patientId',payload.patientId)
           def doctor = get('Membership','userId',payload.doctorUserId)
           if (doctor.active != 'Y' || !(doctor.role in ['OWNER','DOCTOR'])) fail('Select an active doctor.')
@@ -165,7 +188,6 @@
           break
         }
         case 'appointment.status': {
-          allow(['OWNER','RECEPTION'])
           def appt = get('Appointment','appointmentId',payload.appointmentId)
           def permitted = ['Booked':['Checked in','Cancelled','No show'],'Checked in':['Cancelled']]
           if (!(payload.status in (permitted[appt.status] ?: []))) fail('That appointment status change is not available.')
@@ -173,7 +195,6 @@
           break
         }
         case 'visit.start': {
-          allow(['OWNER','DOCTOR'])
           def appt = get('Appointment','appointmentId',payload.appointmentId)
           if (role == 'DOCTOR' && appt.doctorUserId != ec.user.userId) fail('Only the assigned doctor can start this consultation.')
           def existing = query('Visit').condition('appointmentId',appt.appointmentId).one()
@@ -185,7 +206,6 @@
           break
         }
         case 'visit.save': {
-          allow(['OWNER','DOCTOR'])
           def visit = get('Visit','visitId',payload.visitId)
           if (role == 'DOCTOR' && visit.doctorUserId != ec.user.userId) fail('Only the treating doctor can edit this consultation.')
           if (visit.status != 'In progress') fail('Completed visits are locked. Add an amendment instead.')
@@ -201,7 +221,6 @@
           break
         }
         case 'visit.amend': {
-          allow(['OWNER','DOCTOR'])
           def visit = get('Visit','visitId',payload.visitId)
           if (visit.status != 'Completed') fail('Complete the visit before adding an amendment.')
           if (role == 'DOCTOR' && visit.doctorUserId != ec.user.userId) fail('Only the treating doctor can amend this visit.')
@@ -209,7 +228,6 @@
           break
         }
         case 'invoice.create': {
-          allow(['OWNER','RECEPTION'])
           def patient = get('Patient','patientId',payload.patientId)
           if (payload.visitId) { def v = get('Visit','visitId',payload.visitId); if (v.patientId != patient.patientId) fail('The selected visit belongs to another patient.') }
           if (!(payload.lines instanceof List) || payload.lines.size() < 1 || payload.lines.size() > 30) fail('Add between 1 and 30 bill items.')
@@ -228,7 +246,6 @@
           break
         }
         case 'invoice.issue': {
-          allow(['OWNER','RECEPTION'])
           def invoice = get('Invoice','invoiceId',payload.invoiceId)
           if (invoice.status != 'Draft') fail('Only a draft bill can be issued.')
           int number=clinic.nextInvoice as int; clinic.nextInvoice=number+1; clinic.update()
@@ -245,7 +262,6 @@
           break
         }
         case 'receipt.create': {
-          allow(['OWNER','RECEPTION'])
           def patient = get('Patient','patientId',payload.patientId)
           def amount = money(payload.amount)
           if (amount <= 0) fail('Payment must be greater than zero.')
@@ -262,7 +278,6 @@
           break
         }
         case 'advance.apply': {
-          allow(['OWNER','RECEPTION'])
           def invoice = get('Invoice','invoiceId',payload.invoiceId)
           if (invoice.status != 'Issued') fail('Select an issued bill.')
           def requested = money(payload.amount)
@@ -307,11 +322,24 @@
           String username=text('username',60,true)
           if (!(username ==~ /[a-zA-Z0-9_.-]{3,60}/)) fail('Use 3–60 letters, numbers, dots, underscores or hyphens for the username.')
           if (!(payload.role in ['DOCTOR','RECEPTION'])) fail('Choose Doctor or Reception/Cashier.')
+          def permissionsJson=staffPermissions(payload.role)
           def password=text('password',200,true)
           def displayName=text('displayName',200,true)
           def out=ec.service.sync().name('org.moqui.impl.UserServices.create#UserAccount').disableAuthz().parameters([username:username,userFullName:displayName,newPassword:password,newPasswordVerify:password,requirePasswordChange:'N']).call()
           if (ec.message.hasError() || !out.userId) fail('Account could not be created. Check the username.')
-          target=out.userId; create('Membership',[userId:target,role:payload.role,displayName:displayName,active:'Y'])
+          target=out.userId; create('Membership',[userId:target,role:payload.role,displayName:displayName,permissionsJson:permissionsJson,active:'Y'])
+          break
+        }
+        case 'staff.update': {
+          allow(['OWNER'])
+          def staff=get('Membership','userId',payload.userId)
+          if (staff.role == 'OWNER' || staff.userId == ec.user.userId) fail('Owner access is always full and cannot be restricted here.')
+          if (staff.active != 'Y') fail('This staff account is disabled.')
+          if (!(payload.role in ['DOCTOR','RECEPTION'])) fail('Choose Doctor or Reception/Cashier.')
+          if (!payload.containsKey('permissions')) fail('Choose the module permissions for this user.')
+          def permissionsJson=staffPermissions(payload.role)
+          staff.setAll([displayName:text('displayName',200,true),role:payload.role,permissionsJson:permissionsJson]).update()
+          target=staff.userId
           break
         }
         case 'password.change': {

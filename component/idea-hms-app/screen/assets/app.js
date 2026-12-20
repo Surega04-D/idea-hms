@@ -156,8 +156,57 @@ let appointmentStatus = "";
 let appointmentDoctor = "";
 let billingFilter = "all";
 let drawerFocus;
-const canClinical = () => ["OWNER", "DOCTOR"].includes(state?.user.role);
-const canBilling = () => ["OWNER", "RECEPTION"].includes(state?.user.role);
+const hasPermission = (permission) =>
+  state?.user.role === "OWNER" || state?.user.permissions?.includes(permission);
+const canView = (module) => hasPermission(`${module}.view`);
+const canManage = (module) => hasPermission(`${module}.manage`);
+const canClinical = () => canView("clinical");
+const canBilling = () => canView("billing");
+const accessModules = [
+  [
+    "overview",
+    "Overview",
+    "Daily clinic summary. Figures follow the other modules you can view.",
+  ],
+  ["patients", "Patients", "Patient directory and contact details."],
+  [
+    "appointments",
+    "Appointments",
+    "Bookings, check-in and appointment changes.",
+  ],
+  [
+    "clinical",
+    "Clinical history",
+    "Consultations, treatment notes and prescriptions.",
+  ],
+  [
+    "billing",
+    "Billing & dues",
+    "Bills, payments, advances and pending balances.",
+  ],
+];
+const rolePermissions = {
+  DOCTOR: [
+    "overview.view",
+    "patients.view",
+    "appointments.view",
+    "clinical.view",
+    "clinical.manage",
+  ],
+  RECEPTION: [
+    "overview.view",
+    "patients.view",
+    "patients.manage",
+    "appointments.view",
+    "appointments.manage",
+    "billing.view",
+    "billing.manage",
+  ],
+};
+const homePage = () =>
+  ["overview", "patients", "appointments", "history", "billing"].find((page) =>
+    canView(page === "history" ? "clinical" : page),
+  ) || "access";
 const owner = () => state?.user.role === "OWNER";
 const patient = (id) => state.patients.find((p) => p.patientId === id);
 const memberName = (id) =>
@@ -242,7 +291,7 @@ const authViews = createAuthViews({
   escape: esc,
   onSignedIn: async () => {
     await refresh();
-    go(state.mode === "platform" ? "platform" : "overview");
+    go(state.mode === "platform" ? "platform" : homePage());
   },
 });
 const mobileSidebar = matchMedia("(max-width: 760px)");
@@ -290,16 +339,18 @@ mobileSidebar.addEventListener("change", () => {
 function layout(body, active) {
   document.body.classList.remove("auth-page");
   const platform = state.mode === "platform";
-  const home = platform ? "platform" : "overview";
+  const home = platform ? "platform" : homePage();
   const links = platform
     ? [
         ["platform", "Overview", "overview"],
         ["tenants", "Clinics", "clinic"],
       ]
     : [
-        ["overview", "Overview", "overview"],
-        ["patients", "Patients", "patients"],
-        ["appointments", "Appointments", "calendar"],
+        ...(canView("overview") ? [["overview", "Overview", "overview"]] : []),
+        ...(canView("patients") ? [["patients", "Patients", "patients"]] : []),
+        ...(canView("appointments")
+          ? [["appointments", "Appointments", "calendar"]]
+          : []),
         ...(canClinical() ? [["history", "Clinical history", "history"]] : []),
         ...(canBilling() ? [["billing", "Billing & dues", "billing"]] : []),
       ];
@@ -320,7 +371,7 @@ function layout(body, active) {
       <button class="btn ghost icon mobile-menu" data-action="sidebar-toggle" aria-label="Toggle navigation" aria-controls="clinic-sidebar">${icon("menu")}</button>
       <button class="btn ghost icon desktop-menu" data-action="sidebar-toggle" aria-label="Collapse sidebar" aria-controls="clinic-sidebar">${icon("panel", 17)}</button>
       <span class="top-divider"></span><a class="clinic-switcher" href="#/${home}">${icon(platform ? "shield" : "clinic", 18)}${esc(state.clinic.name)}${icon("down", 13)}</a>
-      ${!platform ? `<button class="global-search" data-action="search" aria-label="Search patients">${icon("search", 15)}<span>Search patients…</span><kbd>Ctrl K</kbd></button>` : '<span class="spacer"></span>'}
+      ${!platform && canView("patients") ? `<button class="global-search" data-action="search" aria-label="Search patients">${icon("search", 15)}<span>Search patients…</span><kbd>Ctrl K</kbd></button>` : '<span class="spacer"></span>'}
       <span class="today">${day(new Date())}</span>${avatar(state.user.name, "tiny")}
     </header><div class="content">${body}</div></main>`;
   applySidebarState();
@@ -354,7 +405,7 @@ function appointmentTable(list, compact = false) {
       compact
         ? "Your appointments for today will appear here."
         : "Choose a date or book a new appointment to get started.",
-      canBilling()
+      canManage("appointments")
         ? button("Book appointment", "book", "", "primary", "plus")
         : "",
       "calendar",
@@ -363,7 +414,7 @@ function appointmentTable(list, compact = false) {
     .sort((a, b) => toDate(a.startsAt) - toDate(b.startsAt))
     .map(
       (a) =>
-        `<tr><td><a href="#/patients/${esc(a.patientId)}/appointments">${patientName(patient(a.patientId))}</a></td><td><span class="strong">${esc(time(a.startsAt))}</span><div class="muted small">${compact ? "" : esc(day(a.startsAt))}</div></td>${compact ? "" : `<td>${esc(memberName(a.doctorUserId))}</td>`}<td>${pill(a.status)}</td><td class="right"><div class="row justify-end">${canBilling() && a.status === "Booked" ? button("Check in", "checkin", a.appointmentId, "small") : ""}${canClinical() && ["Booked", "Checked in", "In consultation"].includes(a.status) ? button(a.status === "In consultation" ? "Open visit" : "Start visit", "visit-start", a.appointmentId, "small primary") : ""}${canBilling() && a.status === "Booked" ? button("Reschedule", "reschedule", a.appointmentId, "small ghost") : ""}${canBilling() && ["Booked", "Checked in"].includes(a.status) ? button("Cancel", "appointment-cancel", a.appointmentId, "small ghost") : ""}${canBilling() && a.status === "Booked" ? button("No show", "no-show", a.appointmentId, "small ghost") : ""}${!["Booked", "Checked in", "In consultation"].includes(a.status) ? `<a class="text-btn" href="#/patients/${esc(a.patientId)}/history">Open patient ${icon("chevron", 12)}</a>` : ""}</div></td></tr>`,
+        `<tr><td><a href="#/patients/${esc(a.patientId)}/appointments">${patientName(patient(a.patientId))}</a></td><td><span class="strong">${esc(time(a.startsAt))}</span><div class="muted small">${compact ? "" : esc(day(a.startsAt))}</div></td>${compact ? "" : `<td>${esc(memberName(a.doctorUserId))}</td>`}<td>${pill(a.status)}</td><td class="right"><div class="row justify-end">${canManage("appointments") && a.status === "Booked" ? button("Check in", "checkin", a.appointmentId, "small") : ""}${canManage("clinical") && (owner() || state.user.role !== "DOCTOR" || a.doctorUserId === state.user.userId) && ["Booked", "Checked in", "In consultation"].includes(a.status) ? button(a.status === "In consultation" ? "Open visit" : "Start visit", "visit-start", a.appointmentId, "small primary") : ""}${canManage("appointments") && a.status === "Booked" ? button("Reschedule", "reschedule", a.appointmentId, "small ghost") : ""}${canManage("appointments") && ["Booked", "Checked in"].includes(a.status) ? button("Cancel", "appointment-cancel", a.appointmentId, "small ghost") : ""}${canManage("appointments") && a.status === "Booked" ? button("No show", "no-show", a.appointmentId, "small ghost") : ""}${canClinical() && !["Booked", "Checked in", "In consultation"].includes(a.status) ? `<a class="text-btn" href="#/patients/${esc(a.patientId)}/history">Open patient ${icon("chevron", 12)}</a>` : ""}</div></td></tr>`,
     )
     .join("")}</tbody></table></div>`;
 }
@@ -386,10 +437,10 @@ function overview() {
     `<a class="quick-action" href="#" data-action="${action}"><span class="action-icon">${icon(ico)}</span><div><strong>${label}</strong><small>${desc}</small></div>${icon("chevron", 14)}</a>`;
   const hasDoctor = state.members.some((m) => m.role === "DOCTOR");
   layout(
-    `${heading("Overview", "A clear view of your clinic, all in one place.", canBilling() ? button("Book appointment", "book", "", "primary", "plus") : "")}
+    `${heading("Overview", "A clear view of your clinic, all in one place.", canManage("appointments") ? button("Book appointment", "book", "", "primary", "plus") : "")}
     <section class="welcome"><div><div class="eyebrow">YOUR CLINIC, CONNECTED</div><h2>${greeting}, ${esc(state.user.name.split(" ")[0])}.</h2><p>Patients, appointments, care and billing.<br>Everything you need for the day ahead.</p></div><idea-diamond class="diamond-art" aria-hidden="true"></idea-diamond></section>
-    <div class="stats">${stat("Today's appointments", number(today.filter((a) => !["Cancelled", "No show"].includes(a.status)).length), `${completed} consultations completed`, "calendar")}${stat("Registered patients", number(state.patients.length), "One record, a complete care history", "patients")}${canBilling() ? stat("Payments today", money(received), "Receipts collected today", "billing") : stat("Completed visits", number(state.visits.filter((v) => v.status === "Completed").length), "Saved in patient history", "history")}${canBilling() ? stat("Outstanding dues", money(due), "Unpaid amounts on issued bills", "rupee", due > 0) : stat("In consultation", number(today.filter((a) => a.status === "In consultation").length), "Active consultations today", "heart")}</div>
-    <div class="grid-main"><section class="card"><div class="card-head"><h2>Today's appointments <span class="pill">${today.length}</span></h2><a href="#/appointments" class="text-btn small">View all ${icon("chevron", 12)}</a></div>${appointmentTable(today, true)}<div class="table-footer"><span>${new Date().toLocaleDateString("en-IN", { timeZone: CLINIC_TZ, weekday: "long", day: "numeric", month: "long" })}</span><span>Clinic timezone: Asia/Kolkata</span></div></section><div class="stack side-stack"><section class="card"><div class="card-head"><h2>Quick actions</h2>${icon("plus", 15)}</div><div class="card-body">${canBilling() ? quick("Register patient", "Create a patient record", "patients", "patient-new") + quick("Book appointment", "Find a time with your doctor", "calendar", "book") + quick("Create a bill", "Bill items, payments and dues", "billing", "invoice-new") : quick("Patient history", "Find a previous consultation", "history", "open-history")}</div></section>${owner() ? `<section class="card"><div class="card-head"><h2>Get your clinic ready</h2><span class="pill blue">${[state.clinic.name !== "Your clinic", hasDoctor, state.schedules.length > 0].filter(Boolean).length}/3</span></div><div class="card-body"><a href="#/settings" class="setup-step"><span class="step-num ${state.clinic.name !== "Your clinic" ? "check" : ""}">${state.clinic.name !== "Your clinic" ? icon("check", 12) : "1"}</span><div>Set up your clinic<p>Name and contact details for bills.</p></div></a><a href="#/settings" class="setup-step"><span class="step-num ${hasDoctor ? "check" : ""}">${hasDoctor ? icon("check", 12) : "2"}</span><div>Add your team<p>A doctor and reception/cashier.</p></div></a><a href="#/settings" class="setup-step"><span class="step-num ${state.schedules.length ? "check" : ""}">${state.schedules.length ? icon("check", 12) : "3"}</span><div>Set doctor availability<p>Choose working hours and slot length.</p></div></a></div></section>` : `<div class="info-box">${icon("shield", 15)} Your clinic workspace is protected by your staff role.</div>`}</div></div>`,
+    <div class="stats">${canView("appointments") ? stat("Today's appointments", number(today.filter((a) => !["Cancelled", "No show"].includes(a.status)).length), `${completed} consultations completed`, "calendar") : ""}${canView("patients") ? stat("Registered patients", number(state.patients.length), "One record, a complete care history", "patients") : ""}${canBilling() ? stat("Payments today", money(received), "Receipts collected today", "billing") + stat("Outstanding dues", money(due), "Unpaid amounts on issued bills", "rupee", due > 0) : canClinical() ? stat("Completed visits", number(state.visits.filter((v) => v.status === "Completed").length), "Saved in patient history", "history") : ""}</div>
+    <div class="grid-main">${canView("appointments") ? `<section class="card"><div class="card-head"><h2>Today's appointments <span class="pill">${today.length}</span></h2><a href="#/appointments" class="text-btn small">View all ${icon("chevron", 12)}</a></div>${appointmentTable(today, true)}</section>` : `<section class="card"><div class="card-body"><h2>Your clinic workspace</h2><p class="muted mt">Use the modules assigned by your clinic owner from the sidebar.</p></div></section>`}<div class="stack side-stack"><section class="card"><div class="card-head"><h2>Quick actions</h2>${icon("plus", 15)}</div><div class="card-body">${canManage("patients") ? quick("Register patient", "Create a patient record", "patients", "patient-new") : ""}${canManage("appointments") ? quick("Book appointment", "Find a time with your doctor", "calendar", "book") : ""}${canManage("billing") ? quick("Create a bill", "Bill items, payments and dues", "billing", "invoice-new") : ""}${canClinical() ? quick("Patient history", "Find a previous consultation", "history", "open-history") : ""}</div></section>${owner() ? `<section class="card"><div class="card-head"><h2>Get your clinic ready</h2><span class="pill blue">${[state.clinic.name !== "Your clinic", hasDoctor, state.schedules.length > 0].filter(Boolean).length}/3</span></div><div class="card-body"><a href="#/settings" class="setup-step"><span class="step-num">1</span><div>Set up your clinic<p>Name and contact details for bills.</p></div></a><a href="#/settings" class="setup-step"><span class="step-num">2</span><div>Add your team<p>Choose roles and module permissions.</p></div></a><a href="#/settings" class="setup-step"><span class="step-num">3</span><div>Set doctor availability<p>Choose working hours and slot length.</p></div></a></div></section>` : `<div class="info-box">${icon("shield", 15)} Your owner controls which modules you can view and manage.</div>`}</div></div>`,
     "overview",
   );
 }
@@ -400,7 +451,7 @@ function patientsPage(historyOnly = false) {
       .includes(patientQuery.toLowerCase()),
   );
   layout(
-    `${heading(historyOnly ? "Clinical history" : "Patients", historyOnly ? "Every consultation, connected to the patient." : "One patient record for appointments, care and billing.", !historyOnly && canBilling() ? button("Register patient", "patient-new", "", "primary", "plus") : "")}<section class="card"><div class="toolbar"><div class="search-input">${icon("search", 15)}<input id="patient-search" type="search" placeholder="Search name, phone or patient ID" value="${esc(patientQuery)}" aria-label="Search patient records"></div><span class="spacer"></span><span class="muted small">${list.length} patients</span></div><div id="patient-results">${patientRows(list, historyOnly)}</div><div class="table-footer"><span>Your clinic's patient directory</span><span>Patient records are shared across visits</span></div></section>`,
+    `${heading(historyOnly ? "Clinical history" : "Patients", historyOnly ? "Every consultation, connected to the patient." : "One patient record for appointments, care and billing.", !historyOnly && canManage("patients") ? button("Register patient", "patient-new", "", "primary", "plus") : "")}<section class="card"><div class="toolbar"><div class="search-input">${icon("search", 15)}<input id="patient-search" type="search" placeholder="Search name, phone or patient ID" value="${esc(patientQuery)}" aria-label="Search patient records"></div><span class="spacer"></span><span class="muted small">${list.length} patients</span></div><div id="patient-results">${patientRows(list, historyOnly)}</div><div class="table-footer"><span>Your clinic's patient directory</span><span>Patient records are shared across visits</span></div></section>`,
     historyOnly ? "history" : "patients",
   );
 }
@@ -411,11 +462,11 @@ function patientRows(list, historyOnly) {
       patientQuery
         ? "Try another name, phone number or patient ID."
         : "Register a patient once. Book visits, record care and handle bills from their profile.",
-      canBilling()
+      canManage("patients")
         ? button("Register patient", "patient-new", "", "primary", "plus")
         : "",
     );
-  return `<div class="table-wrap"><table><thead><tr><th>Patient</th><th>Phone</th><th>Last ${historyOnly ? "consultation" : "appointment"}</th>${canBilling() ? '<th class="right">Amount due</th>' : ""}<th class="right">Actions</th></tr></thead><tbody>${[
+  return `<div class="table-wrap"><table><thead><tr><th>Patient</th><th>Phone</th>${historyOnly || canView("appointments") ? `<th>Last ${historyOnly ? "consultation" : "appointment"}</th>` : ""}${canBilling() ? '<th class="right">Amount due</th>' : ""}<th class="right">Actions</th></tr></thead><tbody>${[
     ...list,
   ]
     .sort((a, b) => a.name.localeCompare(b.name))
@@ -427,7 +478,7 @@ function patientRows(list, historyOnly) {
             toDate(b.startedAt || b.startsAt) -
             toDate(a.startedAt || a.startsAt),
         )[0];
-      return `<tr><td><a href="#/patients/${p.patientId}/${historyOnly ? "history" : "profile"}">${patientName(p)}</a></td><td>${esc(p.phone)}</td><td>${last ? esc(day(last.startedAt || last.startsAt)) : '<span class="muted">No visits yet</span>'}</td>${canBilling() ? `<td class="right mono">${money(balance(p.patientId).due)}</td>` : ""}<td class="right">${canBilling() && !historyOnly ? button("Book", "book", p.patientId, "small", "calendar") : ""} <a class="text-btn" href="#/patients/${p.patientId}/${historyOnly ? "history" : "profile"}">${historyOnly ? "View history" : "Open patient"} ${icon("chevron", 12)}</a></td></tr>`;
+      return `<tr><td><a href="#/patients/${p.patientId}/${historyOnly ? "history" : "profile"}">${patientName(p)}</a></td><td>${esc(p.phone)}</td>${historyOnly || canView("appointments") ? `<td>${last ? esc(day(last.startedAt || last.startsAt)) : '<span class="muted">No visits yet</span>'}</td>` : ""}${canBilling() ? `<td class="right mono">${money(balance(p.patientId).due)}</td>` : ""}<td class="right">${canManage("appointments") && !historyOnly ? button("Book", "book", p.patientId, "small", "calendar") : ""} <a class="text-btn" href="#/patients/${p.patientId}/${historyOnly ? "history" : "profile"}">${historyOnly ? "View history" : "Open patient"} ${icon("chevron", 12)}</a></td></tr>`;
     })
     .join("")}</tbody></table></div>`;
 }
@@ -441,7 +492,7 @@ function appointmentsPage() {
   if (appointmentDoctor)
     list = list.filter((a) => a.doctorUserId === appointmentDoctor);
   layout(
-    `${heading("Appointments", "Book, check in and start a consultation from one place.", canBilling() ? button("Book appointment", "book", "", "primary", "plus") : "")}<section class="card"><div class="toolbar">${field("Date", "filter-date", appointmentDate, "date", 'id="appointment-date"')}${select("Doctor", "filter-doctor", [["", "All doctors"], ...doctors().map((d) => [d.userId, d.displayName])], appointmentDoctor, 'id="appointment-doctor"')}${select("Status", "filter-status", [["", "All statuses"], "Booked", "Checked in", "In consultation", "Completed", "Cancelled", "No show"], appointmentStatus, 'id="appointment-status"')}<span class="spacer"></span>${button("Today", "today", "", "small ghost", "calendar")}</div>${appointmentTable(list)}<div class="table-footer"><span>${list.length} appointments</span><span>Set availability in Clinic settings</span></div></section>`,
+    `${heading("Appointments", "Book, check in and start a consultation from one place.", canManage("appointments") ? button("Book appointment", "book", "", "primary", "plus") : "")}<section class="card"><div class="toolbar">${field("Date", "filter-date", appointmentDate, "date", 'id="appointment-date"')}${select("Doctor", "filter-doctor", [["", "All doctors"], ...doctors().map((d) => [d.userId, d.displayName])], appointmentDoctor, 'id="appointment-doctor"')}${select("Status", "filter-status", [["", "All statuses"], "Booked", "Checked in", "In consultation", "Completed", "Cancelled", "No show"], appointmentStatus, 'id="appointment-status"')}<span class="spacer"></span>${button("Today", "today", "", "small ghost", "calendar")}</div>${appointmentTable(list)}<div class="table-footer"><span>${list.length} appointments</span><span>Set availability in Clinic settings</span></div></section>`,
     "appointments",
   );
 }
@@ -450,7 +501,9 @@ function invoiceTable(list, showPatient = true) {
     return empty(
       "No bills here yet",
       "Create a draft bill, review the items, then issue it to collect payment.",
-      button("Create bill", "invoice-new", "", "primary", "plus"),
+      canManage("billing")
+        ? button("Create bill", "invoice-new", "", "primary", "plus")
+        : "",
       "billing",
     );
   return `<div class="table-wrap"><table><thead><tr><th>Bill number</th>${showPatient ? "<th>Patient</th>" : ""}<th>Date</th><th>Status</th><th class="right">Total</th><th class="right">Due</th><th class="right">Actions</th></tr></thead><tbody>${[
@@ -459,7 +512,7 @@ function invoiceTable(list, showPatient = true) {
     .sort((a, b) => toDate(b.createdAt) - toDate(a.createdAt))
     .map(
       (inv) =>
-        `<tr><td><button class="text-btn" data-action="invoice-view" data-id="${inv.invoiceId}">${esc(inv.invoiceNumber || "Draft bill")}</button></td>${showPatient ? `<td><a href="#/patients/${inv.patientId}/billing">${patientName(patient(inv.patientId))}</a></td>` : ""}<td>${esc(day(inv.issuedAt || inv.createdAt))}</td><td>${pill(invoiceStatus(inv))}</td><td class="right mono">${money(inv.total)}</td><td class="right mono">${inv.status === "Issued" ? money(inv.due) : "—"}</td><td class="right">${inv.status === "Draft" ? button("Review & issue", "invoice-view", inv.invoiceId, "small primary") : inv.status === "Issued" && Number(inv.due) > 0 ? button("Collect payment", "payment", inv.invoiceId, "small primary") : button("View bill", "invoice-view", inv.invoiceId, "small")}</td></tr>`,
+        `<tr><td><button class="text-btn" data-action="invoice-view" data-id="${inv.invoiceId}">${esc(inv.invoiceNumber || "Draft bill")}</button></td>${showPatient ? `<td><a href="#/patients/${inv.patientId}/billing">${patientName(patient(inv.patientId))}</a></td>` : ""}<td>${esc(day(inv.issuedAt || inv.createdAt))}</td><td>${pill(invoiceStatus(inv))}</td><td class="right mono">${money(inv.total)}</td><td class="right mono">${inv.status === "Issued" ? money(inv.due) : "—"}</td><td class="right">${inv.status === "Draft" && canManage("billing") ? button("Review & issue", "invoice-view", inv.invoiceId, "small primary") : canManage("billing") && inv.status === "Issued" && Number(inv.due) > 0 ? button("Collect payment", "payment", inv.invoiceId, "small primary") : button("View bill", "invoice-view", inv.invoiceId, "small")}</td></tr>`,
     )
     .join("")}</tbody></table></div>`;
 }
@@ -480,7 +533,7 @@ function billingPage() {
   if (billingFilter === "draft")
     list = list.filter((i) => i.status === "Draft");
   layout(
-    `${heading("Billing & dues", "Clear bills, recorded payments and a balance for every patient.", button("Record advance", "advance-new", "", "", "plus") + button("Create bill", "invoice-new", "", "primary", "plus"))}<div class="stats">${stat("Issued bills", money(totals.billed), "Total of active issued bills", "history")}${stat("Net payments", money(totals.received), "Receipts less recorded refunds", "billing")}${stat("Outstanding dues", money(totals.due), "Still to be collected", "rupee", totals.due > 0)}${stat("Available advances", money(totals.advance), "Patient credit available to apply", "patients")}</div><section class="card"><div class="toolbar"><div class="row">${button("All bills", "bill-filter", "all", `small ${billingFilter === "all" ? "primary" : ""}`)}${button("Unpaid / part-paid", "bill-filter", "due", `small ${billingFilter === "due" ? "primary" : ""}`)}${button("Drafts", "bill-filter", "draft", `small ${billingFilter === "draft" ? "primary" : ""}`)}</div><span class="spacer"></span><span class="muted small">${list.length} bills</span></div>${invoiceTable(list)}<div class="table-footer"><span>Drafts do not add to patient dues</span><span>Payments and advances stay in the patient ledger</span></div></section>`,
+    `${heading("Billing & dues", "Clear bills, recorded payments and a balance for every patient.", canManage("billing") ? button("Record advance", "advance-new", "", "", "plus") + button("Create bill", "invoice-new", "", "primary", "plus") : "")}<div class="stats">${stat("Issued bills", money(totals.billed), "Total of active issued bills", "history")}${stat("Net payments", money(totals.received), "Receipts less recorded refunds", "billing")}${stat("Outstanding dues", money(totals.due), "Still to be collected", "rupee", totals.due > 0)}${stat("Available advances", money(totals.advance), "Patient credit available to apply", "patients")}</div><section class="card"><div class="toolbar"><div class="row">${button("All bills", "bill-filter", "all", `small ${billingFilter === "all" ? "primary" : ""}`)}${button("Unpaid / part-paid", "bill-filter", "due", `small ${billingFilter === "due" ? "primary" : ""}`)}${button("Drafts", "bill-filter", "draft", `small ${billingFilter === "draft" ? "primary" : ""}`)}</div><span class="spacer"></span><span class="muted small">${list.length} bills</span></div>${invoiceTable(list)}<div class="table-footer"><span>Drafts do not add to patient dues</span><span>Payments and advances stay in the patient ledger</span></div></section>`,
     "billing",
   );
 }
@@ -502,7 +555,7 @@ function patientPage(id, tab = "profile") {
   const bills = state.invoices.filter((i) => i.patientId === id);
   const tabs = [
     ["profile", "Patient details"],
-    ["appointments", "Appointments"],
+    ...(canView("appointments") ? [["appointments", "Appointments"]] : []),
     ...(canClinical() ? [["history", "Visits & clinical history"]] : []),
     ...(canBilling() ? [["billing", "Bills & balance"]] : []),
   ];
@@ -517,20 +570,20 @@ function patientPage(id, tab = "profile") {
           toDate(a.startsAt) >= new Date(),
       )
       .sort((a, b) => toDate(a.startsAt) - toDate(b.startsAt))[0];
-    body = `<div class="grid-main"><section class="card"><div class="card-head"><h2>Patient details</h2>${canBilling() ? button("Edit details", "patient-edit", id, "small ghost", "edit") : ""}</div><div class="card-body"><dl class="detail-grid"><div class="detail"><dt>Full name</dt><dd>${esc(p.name)}</dd></div><div class="detail"><dt>Patient ID</dt><dd>${esc(p.mrn)}</dd></div><div class="detail"><dt>Date of birth</dt><dd>${esc(day(p.birthDate))} · ${esc(age(p.birthDate))}</dd></div><div class="detail"><dt>Sex</dt><dd>${esc(p.sex)}</dd></div><div class="detail"><dt>Phone number</dt><dd>${esc(p.phone)}</dd></div><div class="detail"><dt>Registered on</dt><dd>${esc(day(p.createdAt))}</dd></div><div class="detail"><dt>Address</dt><dd>${esc(p.address || "Not recorded")}</dd></div></dl></div></section><div class="stack"><section class="card"><div class="card-head"><h2>Next appointment</h2>${icon("calendar", 16)}</div><div class="card-body">${next ? `<div class="strong">${esc(day(next.startsAt))} · ${esc(time(next.startsAt))}</div><p class="muted small mt">${esc(memberName(next.doctorUserId))}</p><div class="mt">${pill(next.status)}</div>` : `<p class="muted small mb">No upcoming appointment.</p>${canBilling() ? button("Book appointment", "book", id, "small primary", "plus") : ""}`}</div></section><div class="info-box">${icon("shield", 15)} One patient record connects appointments, consultation history and billing.</div></div></div>`;
+    body = `<div class="grid-main"><section class="card"><div class="card-head"><h2>Patient details</h2>${canManage("patients") ? button("Edit details", "patient-edit", id, "small ghost", "edit") : ""}</div><div class="card-body"><dl class="detail-grid"><div class="detail"><dt>Full name</dt><dd>${esc(p.name)}</dd></div><div class="detail"><dt>Patient ID</dt><dd>${esc(p.mrn)}</dd></div><div class="detail"><dt>Date of birth</dt><dd>${esc(day(p.birthDate))} · ${esc(age(p.birthDate))}</dd></div><div class="detail"><dt>Sex</dt><dd>${esc(p.sex)}</dd></div><div class="detail"><dt>Phone number</dt><dd>${esc(p.phone)}</dd></div><div class="detail"><dt>Registered on</dt><dd>${esc(day(p.createdAt))}</dd></div><div class="detail"><dt>Address</dt><dd>${esc(p.address || "Not recorded")}</dd></div></dl></div></section><div class="stack">${canView("appointments") ? `<section class="card"><div class="card-head"><h2>Next appointment</h2>${icon("calendar", 16)}</div><div class="card-body">${next ? `<div class="strong">${esc(day(next.startsAt))} · ${esc(time(next.startsAt))}</div><p class="muted small mt">${esc(memberName(next.doctorUserId))}</p><div class="mt">${pill(next.status)}</div>` : `<p class="muted small mb">No upcoming appointment.</p>${canManage("appointments") ? button("Book appointment", "book", id, "small primary", "plus") : ""}`}</div></section>` : ""}<div class="info-box">${icon("shield", 15)} One patient record connects appointments, consultation history and billing.</div></div></div>`;
   } else if (tab === "appointments")
-    body = `<section class="card"><div class="card-head"><h2>Appointment history</h2>${canBilling() ? button("Book appointment", "book", id, "small primary", "plus") : ""}</div>${appointmentTable(state.appointments.filter((a) => a.patientId === id))}</section>`;
+    body = `<section class="card"><div class="card-head"><h2>Appointment history</h2>${canManage("appointments") ? button("Book appointment", "book", id, "small primary", "plus") : ""}</div>${appointmentTable(state.appointments.filter((a) => a.patientId === id))}</section>`;
   else if (tab === "history")
     body = visits.length
       ? `<div class="timeline">${[...visits]
           .sort((a, b) => toDate(b.startedAt) - toDate(a.startedAt))
           .map((v) => visitCard(v))
           .join("")}</div>`
-      : `<section class="card">${empty("A care history starts with a visit", "Book an appointment, then choose Start visit on the appointment date. Completed consultations appear here.", canBilling() ? button("Book appointment", "book", id, "primary", "plus") : `<a class="btn primary" href="#/appointments">Open appointments</a>`, "history")}</section>`;
+      : `<section class="card">${empty("A care history starts with a visit", "Book an appointment, then choose Start visit on the appointment date. Completed consultations appear here.", canManage("appointments") ? button("Book appointment", "book", id, "primary", "plus") : canView("appointments") ? `<a class="btn primary" href="#/appointments">Open appointments</a>` : "", "history")}</section>`;
   else if (tab === "billing")
-    body = `<section class="card mb"><div class="card-head"><h2>Patient bills</h2>${button("Create bill", "invoice-new", id, "small primary", "plus")}</div>${invoiceTable(bills, false)}</section><section class="card"><div class="card-head"><h2>Receipts & refunds</h2><div class="row">${owner() && Number(b.advance) > 0 ? button("Refund advance", "refund", id, "small") : ""}${button("Record advance", "advance-new", id, "small", "plus")}</div></div><div class="card-body">${ledger(id)}</div></section>`;
+    body = `<section class="card mb"><div class="card-head"><h2>Patient bills</h2>${canManage("billing") ? button("Create bill", "invoice-new", id, "small primary", "plus") : ""}</div>${invoiceTable(bills, false)}</section><section class="card"><div class="card-head"><h2>Receipts & refunds</h2><div class="row">${owner() && Number(b.advance) > 0 ? button("Refund advance", "refund", id, "small") : ""}${canManage("billing") ? button("Record advance", "advance-new", id, "small", "plus") : ""}</div></div><div class="card-body">${ledger(id)}</div></section>`;
   layout(
-    `<div class="breadcrumb"><a href="#/patients">Patients</a>${icon("chevron", 11)}<span>${esc(p.name)}</span></div><section class="patient-hero">${avatar(p.name, "large")}<div><h1>${esc(p.name)}</h1><div class="meta"><span>${esc(age(p.birthDate))}, ${esc(p.sex)}</span><span>${esc(p.mrn)}</span><span>${esc(p.phone)}</span></div></div><div class="actions">${canBilling() ? button("Create bill", "invoice-new", id, "", "billing") + button("Book appointment", "book", id, "primary", "plus") : ""}</div></section>${canBilling() ? `<div class="patient-summary"><div><div class="summary-label">Amount due</div><div class="summary-value">${money(b.due)}</div></div><div><div class="summary-label">Advance available</div><div class="summary-value">${money(b.advance)}</div></div><div><div class="summary-label">Total billed</div><div class="summary-value">${money(b.billed)}</div></div><div><div class="summary-label">Net payments</div><div class="summary-value">${money(b.received)}</div></div><div class="status-note">${Number(b.due) > 0 ? "An outstanding balance is carried forward." : "The patient account is up to date."}</div></div>` : ""}<div class="tabs" role="tablist">${tabs.map(([t, l]) => `<a role="tab" aria-selected="${t === tab}" href="#/patients/${id}/${t}" class="tab ${t === tab ? "active" : ""}">${l}</a>`).join("")}</div>${body}`,
+    `<div class="breadcrumb"><a href="#/patients">Patients</a>${icon("chevron", 11)}<span>${esc(p.name)}</span></div><section class="patient-hero">${avatar(p.name, "large")}<div><h1>${esc(p.name)}</h1><div class="meta"><span>${esc(age(p.birthDate))}, ${esc(p.sex)}</span><span>${esc(p.mrn)}</span><span>${esc(p.phone)}</span></div></div><div class="actions">${canManage("billing") ? button("Create bill", "invoice-new", id, "", "billing") : ""}${canManage("appointments") ? button("Book appointment", "book", id, "primary", "plus") : ""}</div></section>${canBilling() ? `<div class="patient-summary"><div><div class="summary-label">Amount due</div><div class="summary-value">${money(b.due)}</div></div><div><div class="summary-label">Advance available</div><div class="summary-value">${money(b.advance)}</div></div><div><div class="summary-label">Total billed</div><div class="summary-value">${money(b.billed)}</div></div><div><div class="summary-label">Net payments</div><div class="summary-value">${money(b.received)}</div></div><div class="status-note">${Number(b.due) > 0 ? "An outstanding balance is carried forward." : "The patient account is up to date."}</div></div>` : ""}<div class="tabs" role="tablist">${tabs.map(([t, l]) => `<a role="tab" aria-selected="${t === tab}" href="#/patients/${id}/${t}" class="tab ${t === tab ? "active" : ""}">${l}</a>`).join("")}</div>${body}`,
     "patients",
   );
 }
@@ -544,7 +597,11 @@ function visitCard(v) {
     ["Prescription / treatment", "prescription"],
     ["Plan & advice", "plan"],
   ].filter(([, key]) => v[key]);
-  const canEdit = owner() || v.doctorUserId === state.user.userId;
+  const canEdit =
+    canManage("clinical") &&
+    (owner() ||
+      state.user.role !== "DOCTOR" ||
+      v.doctorUserId === state.user.userId);
   return `<article class="visit-card"><div class="visit-head between"><div><h3>${esc(day(v.startedAt))} <span class="muted small">· ${esc(time(v.startedAt))}</span></h3><p class="muted small gap-top-5">${esc(memberName(v.doctorUserId))}</p></div><div class="row">${pill(v.status)}${canEdit ? button(v.status === "Completed" ? "Add amendment" : "Open consultation", v.status === "Completed" ? "visit-amend" : "visit-edit", v.visitId, "small", v.status === "Completed" ? "plus" : "edit") : ""}</div></div>${fields.length ? `<dl class="visit-fields">${fields.map(([label, key]) => `<div><dt>${label}</dt><dd>${esc(v[key])}</dd></div>`).join("")}${v.followUp ? `<div><dt>Follow-up</dt><dd>${esc(day(v.followUp))}</dd></div>` : ""}</dl>` : '<div class="card-body muted small">Consultation in progress. Clinical notes have not been saved yet.</div>'}${state.amendments
     .filter((a) => a.visitId === v.visitId)
     .map(
@@ -593,7 +650,7 @@ const weekdays = [
 function settingsPage() {
   if (!owner()) return go("overview");
   layout(
-    `${heading("Clinic settings", "A little setup keeps the rest of your day simple.")}<div class="settings-grid"><section class="card"><div class="card-head"><h2>Clinic details</h2>${button("Edit", "clinic-edit", "", "small ghost", "edit")}</div><div class="card-body"><h2>${esc(state.clinic.name)}</h2><p class="muted small mt">${esc(state.clinic.phone || "Add your clinic phone number")}</p><p class="muted small mt">${esc(clinicAddress() || "Add an address to appear on bills")}</p>${state.clinic.clinicType ? `<p class="muted small mt">${esc(state.clinic.clinicType)}</p>` : ""}${state.clinic.gstNumber ? `<p class="muted small mt">GSTIN: ${esc(state.clinic.gstNumber)}</p>` : ""}${state.clinic.description ? `<p class="muted small mt">${esc(state.clinic.description)}</p>` : ""}<div class="info-box mt">Currency: INR (₹). Times follow Asia/Kolkata on the server. Enter your actual clinic details and service prices before using real bills.</div></div></section><section class="card"><div class="card-head"><h2>Your team</h2>${button("Add staff", "staff-new", "", "small primary", "plus")}</div><div class="card-body">${state.members.map((m) => `<div class="quick-action">${avatar(m.displayName, "tiny")}<div><strong>${esc(m.displayName)}</strong><small>${esc(roleLabel(m.role))}</small></div><span class="spacer"></span>${m.role !== "OWNER" ? button("Disable", "staff-disable", m.userId, "small ghost") : pill("Owner")}</div>`).join("")}</div></section><section class="card"><div class="card-head"><h2>Doctor availability</h2>${button("Add hours", "schedule-new", "", "small primary", "plus")}</div><div class="card-body">${
+    `${heading("Clinic settings", "A little setup keeps the rest of your day simple.")}<div class="settings-grid"><section class="card"><div class="card-head"><h2>Clinic details</h2>${button("Edit", "clinic-edit", "", "small ghost", "edit")}</div><div class="card-body"><h2>${esc(state.clinic.name)}</h2><p class="muted small mt">${esc(state.clinic.phone || "Add your clinic phone number")}</p><p class="muted small mt">${esc(clinicAddress() || "Add an address to appear on bills")}</p>${state.clinic.clinicType ? `<p class="muted small mt">${esc(state.clinic.clinicType)}</p>` : ""}${state.clinic.gstNumber ? `<p class="muted small mt">GSTIN: ${esc(state.clinic.gstNumber)}</p>` : ""}${state.clinic.description ? `<p class="muted small mt">${esc(state.clinic.description)}</p>` : ""}<div class="info-box mt">Currency: INR (₹). Times follow Asia/Kolkata on the server. Enter your actual clinic details and service prices before using real bills.</div></div></section><section class="card"><div class="card-head"><h2>Your team</h2>${button("Add staff", "staff-new", "", "small primary", "plus")}</div><div class="card-body"><p class="muted small mb">The owner always has full access. Choose module permissions for each staff member.</p>${state.members.map((m) => `<div class="quick-action">${avatar(m.displayName, "tiny")}<div><strong>${esc(m.displayName)}</strong><small>${esc(roleLabel(m.role))}</small></div><span class="spacer"></span>${m.role !== "OWNER" ? `<div class="team-actions">${button("Edit access", "staff-access", m.userId, "small", "shield")}${button("Disable", "staff-disable", m.userId, "small ghost")}</div>` : `<span class="pill green">Full access</span>`}</div>`).join("")}</div></section><section class="card"><div class="card-head"><h2>Doctor availability</h2>${button("Add hours", "schedule-new", "", "small primary", "plus")}</div><div class="card-body">${
       state.schedules.length
         ? state.schedules
             .sort((a, b) => a.weekday - b.weekday)
@@ -629,14 +686,44 @@ function render() {
   }
   if (state.mode === "platform")
     return platformPage(route()[0] === "tenants" ? "tenants" : "platform");
-  const [page = "overview", id, tab] = route();
+  const [page = homePage(), id, tab] = route();
+  const requested = page === "history" ? "clinical" : page;
+  if (
+    (page === "settings" && !owner()) ||
+    (accessModules.some(([key]) => key === requested) && !canView(requested)) ||
+    (page === "patients" &&
+      tab &&
+      ["appointments", "history", "billing"].includes(tab) &&
+      !canView(tab === "history" ? "clinical" : tab))
+  ) {
+    return layout(
+      empty(
+        "Module access restricted",
+        "Your clinic owner has not enabled this module for your account.",
+        `<a class="btn" href="#/${homePage()}">Go to my workspace</a>`,
+        "shield",
+      ),
+      "",
+    );
+  }
+  if (page === "access")
+    return layout(
+      empty(
+        "No modules assigned",
+        "Ask your clinic owner to enable the modules you need. You can still change your password or sign out.",
+        "",
+        "shield",
+      ),
+      "",
+    );
   if (page === "patients" && id) patientPage(id, tab);
   else if (page === "patients") patientsPage();
   else if (page === "history" && canClinical()) patientsPage(true);
   else if (page === "appointments") appointmentsPage();
   else if (page === "billing") billingPage();
   else if (page === "settings") settingsPage();
-  else overview();
+  else if (page === "overview") overview();
+  else go(homePage());
 }
 function renderLogin(error = "") {
   mobileNavOpen = false;
@@ -684,14 +771,19 @@ function drawer(
         if (btn.isConnected) btn.disabled = false;
       }
     });
-  setTimeout(
-    () =>
-      (
-        $("input,select,textarea", $(".drawer-body")) ||
-        $(".drawer-head button")
-      ).focus(),
-    30,
-  );
+  const openedDrawer = $(".drawer");
+  requestAnimationFrame(() => {
+    // Do not steal focus from a person (or password manager) already filling the form.
+    if (
+      !openedDrawer.isConnected ||
+      openedDrawer.contains(document.activeElement)
+    )
+      return;
+    (
+      $("input,select,textarea", openedDrawer) ||
+      $(".drawer-head button", openedDrawer)
+    ).focus();
+  });
 }
 function patientForm(id) {
   const p = id ? patient(id) : {};
@@ -713,7 +805,13 @@ function patientForm(id) {
   );
 }
 function appointmentForm(patientId = "", appointmentId = "") {
-  if (!state.patients.length) return patientForm();
+  if (!state.patients.length) {
+    return canManage("patients")
+      ? patientForm()
+      : notify(
+          "Ask a staff member with patient management access to register the patient first.",
+        );
+  }
   const a = state.appointments.find((a) => a.appointmentId === appointmentId);
   const pId = a?.patientId || patientId;
   const min = localDate();
@@ -838,7 +936,13 @@ function patientSelect(id = "") {
   );
 }
 function invoiceForm(id = "") {
-  if (!state.patients.length) return patientForm();
+  if (!state.patients.length) {
+    return canManage("patients")
+      ? patientForm()
+      : notify(
+          "Ask a staff member with patient management access to register the patient first.",
+        );
+  }
   drawer(
     "Create bill",
     "Start a draft, review the total, then issue the bill.",
@@ -893,7 +997,7 @@ function invoiceView(id) {
   drawer(
     inv.invoiceNumber || "Draft bill",
     "Review, issue, collect payment or print a copy.",
-    `<section class="bill-preview"><div class="print-head between"><div>${brand()}<p class="small muted mt">${esc(state.clinic.name)}<br>${esc(clinicAddress())}<br>${esc(state.clinic.phone || "")}${state.clinic.gstNumber ? `<br>GSTIN: ${esc(state.clinic.gstNumber)}` : ""}</p></div><div class="right"><h2>${esc(inv.invoiceNumber || "DRAFT")}</h2><p class="small muted mt">${esc(day(inv.issuedAt || inv.createdAt))}</p><div class="mt">${pill(invoiceStatus(inv))}</div></div></div><div class="between mb"><div><div class="eyebrow mb">BILL TO</div><strong>${esc(p.name)}</strong><p class="small muted gap-top-5">${esc(p.mrn)} · ${esc(p.phone)}</p></div>${inv.dueDate ? `<div class="small muted">Due: ${day(inv.dueDate)}</div>` : ""}</div><table><thead><tr><th>Item</th><th class="right">Qty</th><th class="right">Rate</th><th class="right">Amount</th></tr></thead><tbody>${lines.map((l) => `<tr><td>${esc(l.description)}</td><td class="right">${esc(Number(l.quantity))}</td><td class="right">${money(l.unitPrice)}</td><td class="right">${money(l.amount)}</td></tr>`).join("")}</tbody></table><div class="print-total"><span>Total</span><strong>${money(inv.total)}</strong></div>${inv.status === "Issued" ? `<div class="ledger-balance between"><span>Paid: ${money(inv.paid)}</span><strong>Due: ${money(inv.due)}</strong></div>` : ""}${inv.status === "Cancelled" ? `<div class="info-box">Cancelled: ${esc(inv.cancelReason)}</div>` : ""}<p class="small muted mt">Thank you for choosing ${esc(state.clinic.name)}.</p></section><div class="row mt no-print">${inv.status === "Draft" ? button("Issue bill", "invoice-issue", id, "primary", "check") : ""}${inv.status === "Issued" && Number(inv.due) > 0 ? button("Collect payment", "payment", id, "primary", "billing") : ""}${inv.status === "Issued" && Number(inv.due) > 0 && Number(b.advance) > 0 ? button("Apply advance", "advance-apply", id, "", "rupee") : ""}${owner() && inv.status !== "Cancelled" ? button("Cancel bill", "invoice-cancel", id, "danger") : ""}</div>`,
+    `<section class="bill-preview"><div class="print-head between"><div>${brand()}<p class="small muted mt">${esc(state.clinic.name)}<br>${esc(clinicAddress())}<br>${esc(state.clinic.phone || "")}${state.clinic.gstNumber ? `<br>GSTIN: ${esc(state.clinic.gstNumber)}` : ""}</p></div><div class="right"><h2>${esc(inv.invoiceNumber || "DRAFT")}</h2><p class="small muted mt">${esc(day(inv.issuedAt || inv.createdAt))}</p><div class="mt">${pill(invoiceStatus(inv))}</div></div></div><div class="between mb"><div><div class="eyebrow mb">BILL TO</div><strong>${esc(p.name)}</strong><p class="small muted gap-top-5">${esc(p.mrn)} · ${esc(p.phone)}</p></div>${inv.dueDate ? `<div class="small muted">Due: ${day(inv.dueDate)}</div>` : ""}</div><table><thead><tr><th>Item</th><th class="right">Qty</th><th class="right">Rate</th><th class="right">Amount</th></tr></thead><tbody>${lines.map((l) => `<tr><td>${esc(l.description)}</td><td class="right">${esc(Number(l.quantity))}</td><td class="right">${money(l.unitPrice)}</td><td class="right">${money(l.amount)}</td></tr>`).join("")}</tbody></table><div class="print-total"><span>Total</span><strong>${money(inv.total)}</strong></div>${inv.status === "Issued" ? `<div class="ledger-balance between"><span>Paid: ${money(inv.paid)}</span><strong>Due: ${money(inv.due)}</strong></div>` : ""}${inv.status === "Cancelled" ? `<div class="info-box">Cancelled: ${esc(inv.cancelReason)}</div>` : ""}<p class="small muted mt">Thank you for choosing ${esc(state.clinic.name)}.</p></section><div class="row mt no-print">${canManage("billing") && inv.status === "Draft" ? button("Issue bill", "invoice-issue", id, "primary", "check") : ""}${canManage("billing") && inv.status === "Issued" && Number(inv.due) > 0 ? button("Collect payment", "payment", id, "primary", "billing") : ""}${canManage("billing") && inv.status === "Issued" && Number(inv.due) > 0 && Number(b.advance) > 0 ? button("Apply advance", "advance-apply", id, "", "rupee") : ""}${owner() && inv.status !== "Cancelled" ? button("Cancel bill", "invoice-cancel", id, "danger") : ""}</div>`,
     "Print bill",
     null,
     true,
@@ -902,7 +1006,13 @@ function invoiceView(id) {
 function paymentForm(invoiceId = "", patientId = "") {
   const inv = state.invoices.find((i) => i.invoiceId === invoiceId);
   const id = inv?.patientId || patientId;
-  if (!state.patients.length) return patientForm();
+  if (!state.patients.length) {
+    return canManage("patients")
+      ? patientForm()
+      : notify(
+          "Ask a staff member with patient management access to register the patient first.",
+        );
+  }
   drawer(
     inv ? "Collect payment" : "Record patient advance",
     inv
@@ -947,23 +1057,50 @@ function simpleAction(title, subtitle, body, label, action, extra = {}) {
     notify("Saved successfully.");
   });
 }
-function staffForm() {
-  simpleAction(
-    "Add staff",
-    "Create a separate account for each person in your clinic.",
-    `<div class="form-stack">${field("Full name", "displayName", "", "text", 'required maxlength="200"')}${field("Username", "username", "", "text", 'required minlength="3" maxlength="60" pattern="[a-zA-Z0-9_.-]{3,60}" autocomplete="off"')}${select(
+function permissionsEditor(grants) {
+  return `<fieldset class="module-access"><legend>Module permissions</legend><p class="muted small">View shows records. Manage also allows adding and updating them. Clinic settings, refunds and bill cancellations stay with the owner.</p><div class="row mt mb">${button("Select all", "permissions-all", "", "small")}${button("Clear all", "permissions-clear", "", "small ghost")}${button("Use role defaults", "permissions-defaults", "", "small ghost")}</div><div class="permission-grid"><div class="permission-head"><span>Module</span><span>View</span><span>Manage</span></div>${accessModules.map(([key, label, help]) => `<div class="permission-row"><div><strong>${label}</strong><p class="muted small">${help}</p></div>${["view", "manage"].map((level) => (key === "overview" && level === "manage" ? '<span class="muted permission-na">Not applicable</span>' : `<label class="permission-check"><input type="checkbox" name="permissions" value="${key}.${level}" aria-label="${label}: ${level === "view" ? "View" : "Manage"}" ${grants.includes(`${key}.${level}`) ? "checked" : ""}></label>`)).join("")}</div>`).join("")}</div><p class="muted small mt">Appointments, clinical history and billing also need View access to Patients. Existing staff sessions use the updated permissions.</p></fieldset>`;
+}
+function setPermissionChecks(grants) {
+  $$('#drawer-form input[name="permissions"]').forEach((input) => {
+    input.checked = grants.includes(input.value);
+  });
+}
+function staffForm(id = "") {
+  const staff = state.members.find((m) => m.userId === id);
+  if (!owner() || (id && (!staff || staff.role === "OWNER"))) return;
+  drawer(
+    staff ? "Edit staff access" : "Add staff",
+    staff
+      ? `Choose what ${staff.displayName} can view and manage.`
+      : "Create a separate account and choose its module permissions.",
+    `<div class="form-stack">${field("Full name", "displayName", staff?.displayName || "", "text", 'required maxlength="200"')}${staff ? "" : field("Username", "username", "", "text", 'required minlength="3" maxlength="60" pattern="[a-zA-Z0-9_.-]{3,60}" autocomplete="off"')}${select(
       "Role",
       "role",
       [
         ["DOCTOR", "Doctor"],
         ["RECEPTION", "Reception / Cashier"],
       ],
-      "DOCTOR",
-      "required",
-    )}${field("Initial password", "password", "", "password", 'required maxlength="200" autocomplete="new-password"')}<div class="info-box">Give credentials to staff privately. Doctors can view and record care; reception handles appointments and payments.</div></div>`,
-    "Create staff account",
-    "staff.create",
+      staff?.role || "DOCTOR",
+      'required id="staff-role"',
+    )}${staff ? "" : field("Initial password", "password", "", "password", 'required maxlength="200" autocomplete="new-password"')}${permissionsEditor(staff?.permissions || rolePermissions.DOCTOR)}<div class="info-box">The role identifies the person's clinic duties. Module permissions control access. Doctors can change only their own consultations; staff granted clinical management can enter notes for a doctor.</div></div>`,
+    staff ? "Save access" : "Create staff account",
+    async (data, key) => {
+      const permissions = $$(
+        '#drawer-form input[name="permissions"]:checked',
+      ).map((input) => input.value);
+      await mutate(
+        staff ? "staff.update" : "staff.create",
+        { ...data, ...(staff ? { userId: id } : {}), permissions },
+        key,
+      );
+      closeDrawer();
+      notify(staff ? "Staff access updated." : "Staff account created.");
+    },
   );
+  if (!staff)
+    $("#staff-role").addEventListener("change", (event) =>
+      setPermissionChecks(rolePermissions[event.target.value]),
+    );
 }
 function scheduleForm(key = "") {
   const [doctorId, weekday] = key.split(":");
@@ -1029,7 +1166,7 @@ document.addEventListener("click", async (event) => {
       case "workspace-switch":
         await api("workspace", { mode: id });
         await refresh();
-        go(state.mode === "platform" ? "platform" : "overview");
+        go(state.mode === "platform" ? "platform" : homePage());
         break;
       case "signup-link":
         drawer(
@@ -1225,6 +1362,24 @@ document.addEventListener("click", async (event) => {
           "clinic.save",
         );
         break;
+      case "permissions-all":
+        setPermissionChecks(
+          accessModules.flatMap(([key]) =>
+            key === "overview"
+              ? ["overview.view"]
+              : [`${key}.view`, `${key}.manage`],
+          ),
+        );
+        break;
+      case "permissions-clear":
+        setPermissionChecks([]);
+        break;
+      case "permissions-defaults":
+        setPermissionChecks(rolePermissions[$("#staff-role").value]);
+        break;
+      case "staff-access":
+        staffForm(id);
+        break;
       case "staff-new":
         staffForm();
         break;
@@ -1273,6 +1428,26 @@ document.addEventListener("input", (event) => {
   }
 });
 document.addEventListener("change", (event) => {
+  if (event.target.name === "permissions") {
+    const input = event.target;
+    const [module, level] = input.value.split(".");
+    const find = (value) =>
+      $(`#drawer-form input[name="permissions"][value="${value}"]`);
+    if (input.checked) {
+      if (level === "manage") find(`${module}.view`).checked = true;
+      if (["appointments", "clinical", "billing"].includes(module))
+        find("patients.view").checked = true;
+    } else if (level === "view") {
+      const manage = find(`${module}.manage`);
+      if (manage) manage.checked = false;
+      if (module === "patients")
+        ["appointments", "clinical", "billing"].forEach((dependent) => {
+          find(`${dependent}.view`).checked = false;
+          find(`${dependent}.manage`).checked = false;
+        });
+    }
+  }
+
   if (event.target.id === "appointment-date") {
     appointmentDate = event.target.value;
     render();
@@ -1290,7 +1465,8 @@ document.addEventListener("keydown", (event) => {
   if (
     (event.ctrlKey || event.metaKey) &&
     event.key.toLowerCase() === "k" &&
-    state
+    state &&
+    canView("patients")
   ) {
     event.preventDefault();
     go("patients");
@@ -1337,6 +1513,10 @@ window.addEventListener("hashchange", () => {
   render();
   window.scrollTo(0, 0);
 });
+setInterval(() => {
+  if (state && document.visibilityState === "visible" && !$(".drawer") && !busy)
+    refresh().catch((e) => notify(e.message));
+}, 30000);
 window.addEventListener("focus", () => {
   if (state && !$(".drawer")) refresh().catch((e) => notify(e.message));
 });
