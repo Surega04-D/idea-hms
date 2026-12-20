@@ -1,4 +1,25 @@
 <services>
+  <service verb="resolve" noun="Permissions" authenticate="anonymous-all" allow-remote="false" transaction="ignore">
+    <in-parameters><parameter name="role"/><parameter name="permissionsJson"/></in-parameters>
+    <out-parameters><parameter name="permissions" type="List"/><parameter name="catalog" type="List"/></out-parameters>
+    <actions><script><![CDATA[
+      catalog=['overview.view','patients.view','patients.manage','appointments.view','appointments.manage','clinical.view','clinical.manage','billing.view','billing.manage']
+      if (role == 'OWNER') { permissions=catalog+['settings.manage']; return }
+      def defaults=[DOCTOR:['overview.view','patients.view','appointments.view','clinical.view','clinical.manage'],RECEPTION:['overview.view','patients.view','patients.manage','appointments.view','appointments.manage','billing.view','billing.manage']]
+      if (!permissionsJson) { permissions=defaults[role] ?: []; return }
+      def selected
+      try { selected=new groovy.json.JsonSlurper().parseText(permissionsJson) } catch (Exception ignored) { permissions=[]; return }
+      // Malformed stored grants fail closed. Only absent grants use the legacy role defaults.
+      if (!(selected instanceof List) || selected.any { !(it instanceof String) || !(it in catalog) }) { permissions=[]; return }
+      permissions=new ArrayList(selected.unique())
+      ['patients','appointments','clinical','billing'].each { module ->
+        if (permissions.contains(module+'.manage') && !permissions.contains(module+'.view')) permissions.add(module+'.view')
+      }
+      if (permissions.any { it.startsWith('appointments.') || it.startsWith('clinical.') || it.startsWith('billing.') }) {
+        if (!permissions.contains('patients.view')) permissions.add('patients.view')
+      }
+    ]]></script></actions>
+  </service>
   <service verb="bootstrap" noun="Installation" authenticate="anonymous-all" allow-remote="false">
     <actions><script><![CDATA[
       // Avoid connection-pool starvation while parallel first-load requests wait for provisioning.
@@ -42,6 +63,7 @@
       }
       membership = new LinkedHashMap(rows[0])
       membership.isPlatformAdmin = platform?.active == 'Y'
+      membership.permissions=ec.service.sync().name('idea.SecurityServices.resolve#Permissions').parameters([role:membership.role,permissionsJson:membership.permissionsJson]).call().permissions
     ]]></script></actions>
   </service>
 </services>

@@ -1642,3 +1642,79 @@ idea-loader svg {
   transform-box: fill-box;
   transform-origin: center;
 }
+
+/* Clinic-scoped module permissions, managed by the owner. */
+.module-access {
+  border: 0;
+  padding: 0;
+  margin: 8px 0;
+  min-width: 0;
+}
+.module-access legend {
+  font-weight: 600;
+  margin-bottom: 8px;
+}
+.permission-grid {
+  border: 1px solid var(--border, #dbe4eb);
+  border-radius: 10px;
+  overflow: hidden;
+}
+.permission-head,
+.permission-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 60px 70px;
+  align-items: center;
+  gap: 8px;
+  padding: 14px;
+}
+.permission-head {
+  background: var(--surface, #f5f8fa);
+  font-size: 12px;
+  font-weight: 600;
+}
+.permission-row {
+  border-top: 1px solid var(--border, #dbe4eb);
+}
+.permission-row strong {
+  font-size: 14px;
+}
+.permission-row p {
+  margin: 4px 0 0;
+  line-height: 1.5;
+}
+.permission-check {
+  display: flex;
+  justify-content: center;
+  padding: 8px;
+  cursor: pointer;
+}
+.permission-check input {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: #4789ad;
+}
+.permission-na {
+  font-size: 10px;
+  text-align: center;
+}
+.team-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px;
+}
+@media (max-width: 500px) {
+  .permission-head,
+  .permission-row {
+    grid-template-columns: minmax(0, 1fr) 48px 56px;
+    gap: 4px;
+    padding: 10px;
+  }
+  .permission-row p {
+    font-size: 11px;
+  }
+  .team-actions .btn {
+    padding: 8px;
+  }
+}

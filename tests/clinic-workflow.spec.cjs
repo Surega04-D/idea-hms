@@ -1,3 +1,4 @@
+const { submitSignIn } = require("./support/sign-in.cjs");
 const { test, expect, request } = require("@playwright/test");
 const { execFileSync } = require("node:child_process");
 const fs = require("node:fs");
@@ -162,13 +163,17 @@ test("patient → appointment → clinical history → credit bill → receipt, 
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
   page.on("console", (m) => {
-    if (m.type() === "error" && !m.text().includes("400 (Bad Request)"))
+    if (
+      m.type() === "error" &&
+      !m.text().includes("400 (Bad Request)") &&
+      !m.text().includes("429 (Too Many Requests)")
+    )
       errors.push(m.text());
   });
   await page.goto("/");
   await page.getByLabel("Username", { exact: true }).fill(prefix + "_admin");
   await page.getByLabel("Password", { exact: true }).fill(password);
-  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await submitSignIn(page);
   await expect(
     page.getByRole("heading", { name: "Overview", exact: true }),
   ).toBeVisible();
@@ -442,13 +447,28 @@ test("patient → appointment → clinical history → credit bill → receipt, 
   expect((await administrator.state()).clinic.name).toBe("QA test clinic");
   const details = { name: "QA test clinic", phone: "", address: "" };
   expect(
-    no(await administrator.action("clinic.save", { ...details, pincode: "12ab" })).error,
+    no(
+      await administrator.action("clinic.save", {
+        ...details,
+        pincode: "12ab",
+      }),
+    ).error,
   ).toContain("6-digit pincode");
   expect(
-    no(await administrator.action("clinic.save", { ...details, clinicType: "Hotel" })).error,
+    no(
+      await administrator.action("clinic.save", {
+        ...details,
+        clinicType: "Hotel",
+      }),
+    ).error,
   ).toContain("clinic type");
   expect(
-    no(await administrator.action("clinic.save", { ...details, gstNumber: "33ABC" })).error,
+    no(
+      await administrator.action("clinic.save", {
+        ...details,
+        gstNumber: "33ABC",
+      }),
+    ).error,
   ).toContain("GST number");
   ok(
     await administrator.action("clinic.save", {

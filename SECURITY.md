@@ -9,7 +9,7 @@
 - Atomic tenant signup with unique normalized workspace IDs and owner emails, scoped registration replay handling, native password validation, CSRF and signup rate limits. Public signup always grants clinic Owner, never platform access.
 - Tenant suspension gates existing sessions. Platform views project account metadata without tenant clinical or financial records.
 - Explicit clinic scope and record-ownership checks for reads and mutations, independent of client-provided IDs.
-- Reception receives no consultation note/history payload. Doctor receives no financial records.
+- By default reception receives no consultation note/history payload and doctors receive no financial records. Owners may explicitly grant or remove module access. Restricted clinical and financial data is omitted from responses; read-only grants reject mutations.
 - Transactional scheduling and money updates; decimal arithmetic, immutable issued bill amounts, idempotent mutations, and cancellation/refund history.
 - A restrictive Content Security Policy, frame denial and local assets/fonts.
 - Framework REST/RPC, admin shells, Groovy/WebSocket endpoints and search proxies blocked at the edge.
