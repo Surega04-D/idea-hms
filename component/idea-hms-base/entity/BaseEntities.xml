@@ -4,6 +4,9 @@
     <field name="name" type="text-medium"/>
     <field name="address" type="text-long"/>
     <field name="phone" type="text-short"/>
+    <field name="description" type="text-long"/>
+    <field name="clinicType" type="text-short"/>
+    <field name="pincode" type="text-short"/>
     <field name="ownerUserId" type="id"/>
     <field name="nextPatient" type="number-integer" default="1"/>
     <field name="nextInvoice" type="number-integer" default="1"/>

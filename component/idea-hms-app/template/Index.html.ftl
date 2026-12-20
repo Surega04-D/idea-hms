@@ -10,7 +10,7 @@
   <link rel="icon" type="image/svg+xml" href="/assets/diamond.svg">
   <link rel="stylesheet" href="/assets/app.css?v=0.2.0-r1">
   <link rel="stylesheet" href="/assets/refresh.css?v=0.2.0-r1">
-  <script type="module" src="/assets/app.js?v=0.2.0-r1"></script>
+  <script type="module" src="/assets/app.js?v=0.2.0-r2"></script>
 </head>
 <body>
   <div id="boot" class="boot"><idea-loader class="large" aria-label="Loading"></idea-loader><p>Opening your clinic workspace…</p></div>
