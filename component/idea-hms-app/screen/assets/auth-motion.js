@@ -82,7 +82,8 @@ class IdeaAuthField extends HTMLElement {
       const held = pointer && now - pointer.changed >= 300;
       const t = held ? Math.min((now - pointer.changed - 300) / 700, 1) : 0;
       const progress = t * t * (3 - 2 * t);
-      let unsettled = Boolean(held && t < 1);
+      // Keep a successor frame through the hold boundary, even if the halo settles early.
+      let unsettled = Boolean(pointer && t < 1);
       const column = pointer ? Math.floor(pointer.x / 12) : 0;
       const row = pointer ? Math.floor(pointer.y / 12) : 0;
       for (const cell of cells) {

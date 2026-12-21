@@ -23,7 +23,7 @@ One patient record is reused for every future visit. Edit demographic details fr
 
 ## Appointments
 
-In Clinic settings, the owner creates staff accounts and doctor availability. Configure each working weekday, opening time, closing time and slot length.
+In Clinic settings, the owner creates staff accounts and doctor availability. Configure each working weekday, opening time, closing time and slot length. Edit moves the original doctor/day when either is changed; an existing destination is rejected. Remove stops offering that working day for new bookings. Existing appointments remain available to review or reschedule.
 
 Select Book appointment from Overview, Appointments or a patient page. Choose patient, doctor, date and an available slot, then Confirm appointment. The server checks clinic ownership, doctor availability, slot alignment and overlapping doctor/patient bookings in a locked transaction.
 
@@ -39,7 +39,13 @@ Open the patient's Visits & clinical history tab for previous records. The treat
 
 ## Bills and credit accounts
 
-Create bill from the patient page or Billing & dues. Add descriptions, quantities and actual clinic prices. Save draft, review the calculated total, then Issue bill. Only issuing assigns a permanent sequential invoice number and adds to dues. Drafts are excluded from dues.
+Open Billing → Invoices or the patient account and select Create bill. The full-page form selects saved Treatments/Medicines or custom items, quantities and bill-specific rates. Enter any payment received, optionally split across methods, and choose Save bill to issue and record those payments together. Only issuing assigns a permanent sequential invoice number and adds to dues.
+
+Save draft bill keeps the items, planned payments and optional next appointment without collecting money or adding dues. Open that draft and select Edit draft to correct the patient, items, quantity, rate, due date or planned payments. Save draft changes keeps the same draft. Save & issue bill finishes it in one transaction. Issued and cancelled invoices cannot be edited. A draft changed by another user must be reopened before saving.
+
+Existing draft items retain their saved catalogue description, unit and price even when the master item changes or is archived. Reselect a catalogue item to load its current quote. Removing saved account charges from a draft releases them to the patient's account; changing the patient also requires removing or replacing the next-appointment link.
+
+If you navigate away with unfinished entries, Create bill offers Resume bill or Discard and start new. Entries remain in memory only and are lost on a full reload after the browser's unsaved-work warning.
 
 Collect payment on an issued bill. Enter the amount, Cash/UPI/Card/Bank transfer and optional reference. These methods record payments received; there is no payment-gateway integration or automatic UPI/bank verification.
 
@@ -54,5 +60,7 @@ The owner can cancel a bill with a reason. Its number, items and total remain pr
 ## Printing and follow-up
 
 Open a bill or receipt and select Print. The print view includes clinic details and patient identity, without the navigation controls. Use the browser's Save as PDF to keep an electronic copy.
+
+A bill can record a date-only follow-up, book an available time with Appointment Manage access, or link an existing appointment. Date-only notes appear in Appointments as Time not set. Editing a bill's appointment link does not cancel a real booking; manage that booking in Appointments. The bill shows the linked booking's current date, time, dentist and status, including for billing staff without access to the appointment list.
 
 Return to the same patient record for the next appointment, prior history or outstanding dues. Backup-IdeaHms.ps1 saves a PostgreSQL dump under .local/backups; keep a protected off-device copy plus the installation settings.
