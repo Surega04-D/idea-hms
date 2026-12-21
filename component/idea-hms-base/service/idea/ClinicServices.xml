@@ -31,6 +31,16 @@
       def catalogueFields=['serviceId','catalogueType','name','unit','description','unitPrice','active','updatedAt']
       def services = catalogue.findAll { (it.catalogueType ?: 'service') == 'service' && (has('treatments.view') || (billing && it.active == 'Y')) }.collect { clean(it,catalogueFields) }
       def medicines = catalogue.findAll { it.catalogueType == 'medicine' && (has('medicines.view') || (billing && it.active == 'Y')) }.collect { clean(it,catalogueFields) }
+      def stockBatches=billing || has('medicines.view') ? rows('MedicineBatch') : []
+      def stockToday=java.time.LocalDate.now()
+      medicines.each { medicine ->
+        def batches=stockBatches.findAll { it.serviceId == medicine.serviceId }
+        medicine.onHand=batches.sum { it.onHand ?: BigDecimal.ZERO } ?: BigDecimal.ZERO
+        medicine.availableStock=batches.findAll { !it.expiryDate.toLocalDate().isBefore(stockToday) }.sum { it.onHand ?: BigDecimal.ZERO } ?: BigDecimal.ZERO
+        medicine.expiredStock=medicine.onHand-medicine.availableStock
+        medicine.hasStockHistory=!batches.isEmpty()
+      }
+      def medicineBatches=has('medicines.view') ? stockBatches.collect { clean(it,['batchId','serviceId','batchNumber','expiryDate','unit','openingQuantity','onHand','createdAt']) } : []
       def charges = billing ? rows('ChargeItem') : []
       def billingRecords = billing || has('appointments.view') ? rows('Invoice') : []
       def invoices = billing ? billingRecords : []
@@ -63,6 +73,15 @@
         }
       }
       def lines = billing ? rows('InvoiceLine') : []
+      if (billing) {
+        def movements=rows('MedicineStockMovement').findAll { it.movementType == 'Issue' }
+        lines.each { line ->
+          line.batches=movements.findAll { it.invoiceLineId == line.invoiceLineId && it.invoiceId == line.invoiceId }.collect { movement ->
+            def batch=stockBatches.find { it.batchId == movement.batchId && it.serviceId == movement.serviceId }
+            batch ? [batchNumber:batch.batchNumber,expiryDate:batch.expiryDate,quantity:movement.quantity] : null
+          }.findAll { it }.sort { a,b -> (a.expiryDate <=> b.expiryDate) ?: (a.batchNumber <=> b.batchNumber) }
+        }
+      }
       def receipts = billing ? rows('Receipt') : []
       def allocations = billing ? rows('Allocation').findAll { it.active != 'N' } : []
       def refunds = billing ? rows('Refund') : []
@@ -79,7 +98,7 @@
         balances[p.patientId] = [billed:gross,paid:paid,received:received,due:gross-paid,advance:received-paid,billable:sum(charges.findAll { it.patientId == p.patientId && it.status == 'Billable' }),draft:invoices.findAll { it.patientId == p.patientId && it.status == 'Draft' }.sum { it.total ?: BigDecimal.ZERO } ?: BigDecimal.ZERO]
       }
       invoices.each { inv -> inv.paid = sum(allocations.findAll { it.invoiceId == inv.invoiceId }); inv.due = inv.status == 'Issued' ? inv.total-inv.paid : BigDecimal.ZERO }
-      result = [ok:true,mode:'clinic',user:[userId:ec.user.userId,name:access.displayName,role:access.role,permissions:access.permissions,isPlatformAdmin:access.isPlatformAdmin],clinic:clean(new LinkedHashMap(clinic),['name','phone','address','description','clinicType','pincode','gstNumber']),patients:patients,members:members,memberNames:memberNames,appointments:appointments,followUps:followUps,visits:visits,amendments:amendments,schedules:has('appointments.view') || access.role == 'OWNER' ? rows('DoctorSchedule') : [],services:services,medicines:medicines,charges:charges,invoices:invoices,lines:lines,receipts:receipts,refunds:refunds,balances:balances,
+      result = [ok:true,mode:'clinic',user:[userId:ec.user.userId,name:access.displayName,role:access.role,permissions:access.permissions,isPlatformAdmin:access.isPlatformAdmin],clinic:clean(new LinkedHashMap(clinic),['name','phone','address','description','clinicType','pincode','gstNumber']),patients:patients,members:members,memberNames:memberNames,appointments:appointments,followUps:followUps,visits:visits,amendments:amendments,schedules:has('appointments.view') || access.role == 'OWNER' ? rows('DoctorSchedule') : [],services:services,medicines:medicines,medicineBatches:medicineBatches,charges:charges,invoices:invoices,lines:lines,receipts:receipts,refunds:refunds,balances:balances,
         audit:access.role == 'OWNER' ? rows('AuditEvent').sort { a,b -> b.createdAt <=> a.createdAt }.take(100).collect { clean(it,['action','targetId','userId','createdAt']) } : []]
       ec.entity.makeValue('idea.hms.AuditEvent').setAll([auditEventId:UUID.randomUUID().toString(),organizationPartyId:org,userId:ec.user.userId,action:clinical ? 'clinical.workspace.read' : 'workspace.read',createdAt:ec.user.nowTimestamp]).create()
     ]]></script></actions>
@@ -110,7 +129,7 @@
         'patient.save':'patients.manage',
         'appointment.book':'appointments.manage','appointment.reschedule':'appointments.manage','appointment.status':'appointments.manage',
         'visit.start':'clinical.manage','visit.save':'clinical.manage','visit.amend':'clinical.manage',
-        'service.save':'treatments.manage','service.status':'treatments.manage','medicine.save':'medicines.manage','medicine.status':'medicines.manage',
+        'service.save':'treatments.manage','service.status':'treatments.manage','medicine.save':'medicines.manage','medicine.status':'medicines.manage','medicine.stock.add':'medicines.manage',
         'charge.create':'billing.manage','charge.cancel':'billing.manage',
         'invoice.create':'billing.manage','invoice.checkout':'billing.manage','invoice.update':'billing.manage','invoice.issue':'billing.manage','receipt.create':'billing.manage','advance.apply':'billing.manage'
       ]
@@ -322,6 +341,55 @@
             [serviceId:serviceId,catalogueType:catalogueType,description:description,unit:unit,catalogueUnitPrice:catalogueUnitPrice,unitPrice:price,quantity:quantity,amount:(price*quantity).setScale(2,java.math.RoundingMode.HALF_UP)]
           }
       }
+      // All stock mutations share the clinic lock with invoicing and payment allocation.
+      def addStock = { medicine, input, boolean opening ->
+        def quantity=money(input.quantity)
+        if (quantity <= 0) fail('Stock quantity must be greater than zero.')
+        String number=(input.batchNumber ?: '').toString().trim()
+        if (!number || number.length()>60) fail('Enter a batch number of up to 60 characters.')
+        def expires=date(input.expiryDate)
+        String batchKey=number.toLowerCase(java.util.Locale.ROOT).replaceAll(/\s+/, ' ')
+        def batch=query('MedicineBatch').condition('serviceId',medicine.serviceId).condition('batchKey',batchKey).one()
+        if (batch && (batch.organizationPartyId != org || batch.serviceId != medicine.serviceId || batch.batchKey != batchKey)) fail('Batch not found in your clinic.')
+        if (batch && (batch.expiryDate != expires || batch.unit != medicine.unit)) fail('This batch already has a different expiry or unit. Check the batch details.')
+        if (batch) {
+          if (batch.onHand+quantity>99999999) fail('Batch stock cannot exceed 99,999,999 units.')
+          batch.onHand+=quantity; batch.update()
+        } else batch=create('MedicineBatch',[batchId:id(),serviceId:medicine.serviceId,batchNumber:number,batchKey:batchKey,expiryDate:expires,unit:medicine.unit,openingQuantity:quantity,onHand:quantity,createdAt:now])
+        create('MedicineStockMovement',[movementId:id(),batchId:batch.batchId,serviceId:medicine.serviceId,movementType:opening ? 'Opening' : 'Added',quantity:quantity,createdAt:now,createdBy:ec.user.userId])
+        batch.batchId
+      }
+      def issueMedicineStock = { invoice ->
+        query('InvoiceLine').condition('invoiceId',invoice.invoiceId).list().each { line ->
+          if (line.serviceId) {
+            def medicine=get('ServiceDefinition','serviceId',line.serviceId)
+            if (medicine.catalogueType == 'medicine') {
+              if (medicine.active != 'Y') fail('This medicine is archived. Reactivate it before issuing the bill.')
+              if (line.unit != medicine.unit) fail('The medicine unit changed. Reselect it before issuing the bill.')
+              def batches=query('MedicineBatch').condition('serviceId',medicine.serviceId).list().findAll { it.onHand>0 && !it.expiryDate.toLocalDate().isBefore(java.time.LocalDate.now()) }.sort { a,b -> (a.expiryDate <=> b.expiryDate) ?: (a.createdAt <=> b.createdAt) ?: (a.batchId <=> b.batchId) }
+              def remaining=line.quantity
+              batches.each { batch ->
+                if (remaining>0) {
+                  if (batch.organizationPartyId != org || batch.serviceId != medicine.serviceId || batch.unit != line.unit) fail('Check the medicine batch unit.')
+                  def take=remaining.min(batch.onHand)
+                  batch.onHand-=take; batch.update(); remaining-=take
+                  create('MedicineStockMovement',[movementId:id(),batchId:batch.batchId,serviceId:medicine.serviceId,invoiceId:invoice.invoiceId,invoiceLineId:line.invoiceLineId,movementType:'Issue',quantity:take,createdAt:now,createdBy:ec.user.userId])
+                }
+              }
+              if (remaining>0) fail('Not enough unexpired stock for '+medicine.name+'. Add stock in Medicines before issuing the bill.')
+            }
+          }
+        }
+      }
+      def returnMedicineStock = { invoice ->
+        query('MedicineStockMovement').condition('invoiceId',invoice.invoiceId).condition('movementType','Issue').list().each { movement ->
+          if (query('MedicineStockMovement').condition('reversesMovementId',movement.movementId).list()) fail('This medicine stock was already returned.')
+          def batch=get('MedicineBatch','batchId',movement.batchId)
+          if (batch.serviceId != movement.serviceId) fail('Check the original medicine batch before cancelling.')
+          batch.onHand+=movement.quantity; batch.update()
+          create('MedicineStockMovement',[movementId:id(),batchId:batch.batchId,serviceId:movement.serviceId,invoiceId:invoice.invoiceId,invoiceLineId:movement.invoiceLineId,movementType:'Return',quantity:movement.quantity,reversesMovementId:movement.movementId,createdAt:now,createdBy:ec.user.userId])
+        }
+      }
       String target
       switch (action) {
         case 'patient.save': {
@@ -423,9 +491,23 @@
           def active=payload.containsKey('active') ? payload.active : (service?.active ?: 'Y')
           if (!(active in ['Y','N'])) fail('Choose Active or Archived for the item status.')
           String unit=payload.containsKey('unit') ? text('unit',30,true) : (service?.unit ?: (catalogueType == 'medicine' ? 'tablet' : 'procedure'))
+          if (catalogueType == 'medicine' && service && unit != service.unit && query('MedicineBatch').condition('serviceId',service.serviceId).list()) fail('The unit cannot change after stock is entered. Create a separate medicine for another unit.')
           def fields=[catalogueType:catalogueType,name:name,nameKey:nameKey,unit:unit,description:text('description',2000),unitPrice:money(payload.unitPrice),active:active,updatedAt:now]
           if (service) { service.setAll(fields).update(); target=service.serviceId }
           else { target=id(); create('ServiceDefinition',fields+[serviceId:target,createdAt:now]) }
+          if (catalogueType == 'medicine') {
+            def opening=money(payload.openingStock ?: 0)
+            if (service && (opening>0 || payload.batchNumber || payload.expiryDate)) fail('Use Add stock to add a batch to an existing medicine.')
+            if (!service && opening>0) addStock(get('ServiceDefinition','serviceId',target),[quantity:opening,batchNumber:payload.batchNumber,expiryDate:payload.expiryDate],true)
+            else if (!service && (payload.batchNumber || payload.expiryDate)) fail('Enter a positive opening stock quantity for the batch.')
+          }
+          break
+        }
+        case 'medicine.stock.add': {
+          def medicine=get('ServiceDefinition','serviceId',payload.serviceId)
+          if (medicine.catalogueType != 'medicine') fail('Select a medicine from your clinic.')
+          if (medicine.active != 'Y') fail('Reactivate this medicine before adding stock.')
+          target=addStock(medicine,payload,false)
           break
         }
         case 'service.status':
@@ -525,6 +607,7 @@
           } else invoice=create('Invoice',invoiceFields+[invoiceId:target])
           validated.each { create('InvoiceLine',it+[invoiceLineId:id(),invoiceId:target]) }
           selectedCharges.each { it.status='Invoiced'; it.invoiceId=target; it.update() }
+          if (checkout) issueMedicineStock(invoice)
           if (advance > 0) allocate(invoice,advance)
           if (checkout) recordPayments(patient.patientId,invoice,payments)
           break
@@ -538,6 +621,7 @@
           def payments=paymentRows([payments:planned])
           def advance=invoice.draftUseAdvance == 'Y' ? available(invoice.patientId).max(BigDecimal.ZERO).min(invoice.total) : BigDecimal.ZERO
           invoice.invoiceNumber='INV-'+number.toString().padLeft(5,'0'); invoice.status='Issued'; invoice.issuedAt=now; invoice.draftPaymentsJson=null; invoice.draftUseAdvance=null; invoice.update(); target=invoice.invoiceId
+          issueMedicineStock(invoice)
           if (advance > 0) allocate(invoice,advance)
           recordPayments(invoice.patientId,invoice,payments)
           break
@@ -546,6 +630,7 @@
           allow(['OWNER'])
           def invoice = get('Invoice','invoiceId',payload.invoiceId)
           if (!(invoice.status in ['Draft','Issued'])) fail('This bill is already cancelled.')
+          if (invoice.status == 'Issued') returnMedicineStock(invoice)
           // Original bill and receipt records remain. Allocated funds return to advance.
           query('Allocation').condition('invoiceId',invoice.invoiceId).list().each { it.active='N'; it.reversedAt=now; it.update() }
           query('ChargeItem').condition('invoiceId',invoice.invoiceId).condition('patientId',invoice.patientId).list().each { charge ->

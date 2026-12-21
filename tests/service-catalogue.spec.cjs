@@ -109,6 +109,8 @@ test.afterAll(async () => {
       .split("\n")
       .filter(Boolean);
     for (const table of [
+      "medicine_stock_movement",
+      "medicine_batch",
       "visit_amendment",
       "allocation",
       "refund",
@@ -560,6 +562,9 @@ test("saved services supply fixed invoice prices, remain clinic scoped and prese
     ).toHaveCount(1);
   }
   await page.getByLabel("Rate per unit (₹)", { exact: true }).fill("30");
+  await page.getByLabel("Opening stock", { exact: true }).fill("20");
+  await page.getByLabel("Batch number", { exact: true }).fill("QA-CATALOGUE");
+  await page.getByLabel("Expiry date", { exact: true }).fill(new Date(Date.now()+120*86400000).toISOString().slice(0,10));
   await page
     .getByRole("dialog")
     .getByRole("button", { name: "Add medicine", exact: true })
@@ -671,11 +676,14 @@ test("saved services supply fixed invoice prices, remain clinic scoped and prese
       method: "Cash",
     }),
   );
+  denied(await a.api.action("medicine.save", {
+    serviceId: medicine.serviceId, name: "QA fictional medicine updated", unit: "strip", unitPrice: 40,
+  }));
   ok(
     await a.api.action("medicine.save", {
       serviceId: medicine.serviceId,
       name: "QA fictional medicine updated",
-      unit: "strip",
+      unit: "tablet",
       unitPrice: 40,
     }),
   );

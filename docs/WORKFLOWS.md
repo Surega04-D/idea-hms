@@ -37,6 +37,16 @@ Record presenting complaints, relevant history, allergies, vitals, diagnosis, pr
 
 Open the patient's Visits & clinical history tab for previous records. The treating doctor or owner can add a dated amendment to a completed visit; the original record stays unchanged. Prescriptions here are documentation, without inventory/dispensing or drug interaction decision support.
 
+## Medicines and stock
+
+In Medicines, select Add medicine and choose its unit and rate. Enter Opening stock, Batch number and Expiry date for the stock already on hand. Leave opening stock at zero to set up the name first. Use Add stock for further batches or more quantities of an existing batch with its same expiry.
+
+Stock shows each batch's opening quantity, current balance and expiry. Available stock excludes expired batches. A medicine's unit stays fixed after stock is recorded; add another medicine for a different unit.
+
+Select a saved medicine while billing. Saving a draft leaves stock unchanged. Issuing a bill reduces stock from the earliest-expiring valid batches and shows their details on the invoice. Insufficient or expired stock prevents issue without collecting payment or saving a linked appointment. Cancelling the issued bill returns the exact quantities to those batches once. A returned expired batch remains unavailable for billing.
+
+For medicines created before stock tracking, enter the physical opening count using Add stock. Existing historical bills are retained; cancelling an old bill that never deducted stock does not create new stock.
+
 ## Bills and credit accounts
 
 Open Billing → Invoices or the patient account and select Create bill. The full-page form selects saved Treatments/Medicines or custom items, quantities and bill-specific rates. Enter any payment received, optionally split across methods, and choose Save bill to issue and record those payments together. Only issuing assigns a permanent sequential invoice number and adds to dues.
