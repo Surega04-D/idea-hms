@@ -1,0 +1,402 @@
+const { test, expect, request } = require("@playwright/test");
+const { execFileSync } = require("node:child_process");
+const crypto = require("node:crypto");
+const { postWithRateLimit } = require("./support/auth-rate.cjs");
+const baseURL = process.env.IDEA_TEST_URL || "http://localhost:4180";
+const prefix = `workflow-${Date.now()}`;
+const password = crypto.randomBytes(20).toString("base64") + "!9a";
+const fixtures = [],
+  contexts = [];
+const q = (value) => `'${String(value).replaceAll("'", "''")}'`;
+function sql(statement) {
+  return execFileSync(
+    "docker",
+    [
+      "compose",
+      ...(process.env.IDEA_TEST_PROJECT
+        ? ["-p", process.env.IDEA_TEST_PROJECT]
+        : []),
+      "exec",
+      "-T",
+      "db",
+      "psql",
+      "-v",
+      "ON_ERROR_STOP=1",
+      "-U",
+      "idea_hms",
+      "-d",
+      "idea_hms",
+      "-Atc",
+      statement,
+    ],
+    { encoding: "utf8", stdio: ["pipe", "pipe", "pipe"] },
+  ).trim();
+}
+const ok = (result) => {
+  expect(result.ok, JSON.stringify(result)).toBe(true);
+  return result;
+};
+const denied = (result) => {
+  expect(result.ok, JSON.stringify(result)).toBe(false);
+  return result;
+};
+async function client(username, secret = password) {
+  const context = await request.newContext({ baseURL });
+  contexts.push(context);
+  const session = await (await context.get("/session")).json();
+  const login = await postWithRateLimit(context, "/login", {
+    data: { username, password: secret },
+    headers: { "X-CSRF-Token": session.csrf },
+  });
+  const auth = ok(await login.json());
+  return {
+    context,
+    async state() {
+      return (await context.get("/state")).json();
+    },
+    async action(action, payload, requestKey = crypto.randomUUID()) {
+      return (
+        await context.post("/action", {
+          data: { action, payload, requestKey },
+          headers: { "X-CSRF-Token": auth.csrf },
+        })
+      ).json();
+    },
+  };
+}
+async function tenant(suffix, secret = password) {
+  const context = await request.newContext({ baseURL });
+  contexts.push(context);
+  const session = await (await context.get("/session")).json();
+  const workspaceCode = `${prefix}-${suffix}`,
+    email = `${workspaceCode}@example.com`;
+  const signup = ok(
+    await (
+      await postWithRateLimit(context, "/signup", {
+        data: {
+          payload: {
+            clinicName: `QA catalogue clinic ${suffix}`,
+            workspaceCode,
+            ownerName: "QA catalogue owner",
+            email,
+            phone: "0000000000",
+            password: secret,
+            confirmPassword: secret,
+          },
+          requestKey: crypto.randomUUID(),
+        },
+        headers: { "X-CSRF-Token": session.csrf },
+      })
+    ).json(),
+  );
+  const org = sql(
+    `SELECT organization_party_id FROM tenant WHERE tenant_id=${q(signup.tenantId)}`,
+  );
+  fixtures.push({ org, tenantId: signup.tenantId });
+  return { email, org, api: await client(email, secret) };
+}
+test.afterAll(async () => {
+  for (const context of contexts) await context.dispose();
+  for (const fixture of fixtures) {
+    const users = sql(
+      `SELECT user_id FROM membership WHERE organization_party_id=${q(fixture.org)}`,
+    )
+      .split("\n")
+      .filter(Boolean);
+    for (const table of [
+      "visit_amendment",
+      "allocation",
+      "refund",
+      "receipt",
+      "charge_item",
+      "invoice_line",
+      "invoice",
+      "service_definition",
+      "visit",
+      "appointment",
+      "doctor_schedule",
+      "patient",
+      "request_key",
+      "audit_event",
+      "membership",
+    ])
+      sql(`DELETE FROM ${table} WHERE organization_party_id=${q(fixture.org)}`);
+    sql(
+      `DELETE FROM tenant WHERE tenant_id=${q(fixture.tenantId)}; DELETE FROM clinic WHERE organization_party_id=${q(fixture.org)}`,
+    );
+    for (const id of users)
+      sql(
+        `DELETE FROM user_login_history WHERE user_id=${q(id)}; DELETE FROM user_password_history WHERE user_id=${q(id)}; DELETE FROM user_account WHERE user_id=${q(id)}`,
+      );
+  }
+});
+
+let clinic, ownerId, doctorId, bookingDate, weekday;
+const clinicDate = (value = new Date()) =>
+  new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit",
+  }).format(value);
+async function newPatient(label) {
+  return ok(await clinic.api.action("patient.save", {
+    name: label, phone: "0000000000", birthDate: "1990-01-15", sex: "Unknown",
+  })).id;
+}
+async function openAsOwner(page, route) {
+  const storage = await clinic.api.context.storageState();
+  await page.context().addCookies(storage.cookies);
+  await page.goto(`${baseURL}/#/${route}`);
+  await expect(page.locator(".content")).toBeVisible();
+}
+test.beforeAll(async () => {
+  clinic = await tenant("primary");
+  ownerId = (await clinic.api.state()).user.userId;
+  doctorId = ok(await clinic.api.action("staff.create", {
+    username: prefix + "-doctor", password, displayName: "QA active dentist", role: "DOCTOR",
+  })).id;
+  const future = new Date(clinicDate() + "T12:00:00+05:30");
+  future.setUTCDate(future.getUTCDate() + 2);
+  bookingDate = clinicDate(future);
+  weekday = future.getUTCDay() || 7;
+  for (const userId of [ownerId, doctorId])
+    ok(await clinic.api.action("schedule.save", {
+      doctorUserId: userId, weekday, opensAt: "09:00", closesAt: "18:00", slotMinutes: 15,
+    }));
+});
+
+test("availability edits move the original day and removal preserves existing bookings", async ({page}) => {
+  const doctor = ok(await clinic.api.action("staff.create", {username:prefix+"-hours",password,displayName:"QA movable hours",role:"DOCTOR"})).id;
+  ok(await clinic.api.action("schedule.save", {doctorUserId:doctor,weekday,opensAt:"09:00",closesAt:"17:00",slotMinutes:15}));
+  const p=await newPatient("QA hours patient");
+  const appt=ok(await clinic.api.action("appointment.book",{patientId:p,doctorUserId:doctor,startsAt:bookingDate+"T10:00"})).id;
+  await openAsOwner(page,"settings");
+  await page.locator(`[data-action="schedule-edit"][data-id="${doctor}:${weekday}"]`).click();
+  const next=weekday===7?1:weekday+1;
+  await page.getByLabel("Weekday",{exact:true}).selectOption(String(next));
+  await page.getByRole("button",{name:"Save working hours",exact:true}).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  let state=await clinic.api.state();
+  expect(state.schedules.filter(s=>s.doctorUserId===doctor).map(s=>Number(s.weekday))).toEqual([next]);
+  denied(await clinic.api.action("appointment.book",{patientId:p,doctorUserId:doctor,startsAt:bookingDate+"T11:00"}));
+  await page.locator(`[data-action="schedule-remove"][data-id="${doctor}:${next}"]`).click();
+  await page.getByRole("button",{name:"Remove working day",exact:true}).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  state=await clinic.api.state();
+  expect(state.schedules.some(s=>s.doctorUserId===doctor)).toBe(false);
+  expect(state.appointments.find(a=>a.appointmentId===appt).status).toBe("Booked");
+});
+
+test("an unfinished bill can be resumed or explicitly discarded after navigation", async ({page}) => {
+  const p=await newPatient("QA unsaved bill patient");
+  await openAsOwner(page,"billing/invoices/new");
+  await page.getByLabel("Patient",{exact:true}).selectOption(p);
+  await page.getByLabel("Item description",{exact:true}).fill("QA unfinished item");
+  await page.getByLabel("Unit price",{exact:true}).fill("123.45");
+  await page.getByLabel("Amount received now (₹)",{exact:true}).fill("20");
+  await page.locator('.sidebar a[href="#/patients"]').click();
+  await page.locator('.sidebar [data-action="billing-toggle"]').click();
+  await page.getByRole("button",{name:"Create bill",exact:true}).click();
+  await expect(page.getByRole("dialog",{name:"Unfinished bill"})).toBeVisible();
+  await page.getByRole("button",{name:"Resume bill",exact:true}).click();
+  await expect(page.getByLabel("Item description",{exact:true})).toHaveValue("QA unfinished item");
+  await expect(page.getByLabel("Unit price",{exact:true})).toHaveValue("123.45");
+  await expect(page.getByLabel("Amount received now (₹)",{exact:true})).toHaveValue("20");
+  await page.locator('.sidebar a[href="#/patients"]').click();
+  await page.locator('.sidebar [data-action="billing-toggle"]').click();
+  await page.getByRole("button",{name:"Create bill",exact:true}).click();
+  await page.getByRole("button",{name:"Discard and start new",exact:true}).click();
+  await expect(page.getByLabel("Item description",{exact:true})).toHaveValue("");
+});
+
+test("background refresh retains bill focus, selection and entered values", async ({page}) => {
+  await page.clock.install({time:new Date()});
+  const p=await newPatient("QA typing patient");
+  await openAsOwner(page,"billing/invoices/new");
+  await page.getByLabel("Patient",{exact:true}).selectOption(p);
+  const input=page.getByLabel("Item description",{exact:true});
+  await input.fill("QA typing item");await input.focus();
+  await input.evaluate(el=>{el.setSelectionRange(3,8);window.__billInput=el});
+  const response=page.waitForResponse(r=>new URL(r.url()).pathname==="/state");
+  await page.clock.fastForward(31000);await response;
+  await expect(input).toBeFocused();
+  expect(await input.evaluate(el=>({same:el===window.__billInput,start:el.selectionStart,end:el.selectionEnd}))).toEqual({same:true,start:3,end:8});
+  await expect(input).toHaveValue("QA typing item");
+});
+
+test("patient age follows the clinic calendar in India and US browsers", async ({browser}) => {
+  const p=ok(await clinic.api.action("patient.save",{name:"QA birthday patient",phone:"0000000000",birthDate:"2000-01-16",sex:"Unknown"})).id;
+  for(const timezoneId of ["Asia/Kolkata","America/Los_Angeles"]){
+    const context=await browser.newContext({timezoneId});
+    try {
+      await context.addCookies((await clinic.api.context.storageState()).cookies);
+      const page=await context.newPage();await page.clock.setFixedTime(new Date("2030-01-15T18:00:00+05:30"));
+      await page.goto(`${baseURL}/#/patients/${p}/profile`);
+      await expect(page.locator(".patient-hero .meta")).toContainText("29y");
+      await page.clock.setFixedTime(new Date("2030-01-16T18:00:00+05:30"));await page.reload();
+      await expect(page.locator(".patient-hero .meta")).toContainText("30y");
+    } finally {await context.close()}
+  }
+});
+
+test("billing-only users receive current linked follow-up details without appointment access", async ({page}) => {
+  const p=await newPatient("QA restricted follow-up patient");
+  const inv=ok(await clinic.api.action("invoice.checkout",{patientId:p,lines:[{description:"QA follow-up",quantity:1,unitPrice:100}],nextAppointment:{date:bookingDate,doctorUserId:doctorId,time:"14:00"}})).id;
+  const id=(await clinic.api.state()).invoices.find(i=>i.invoiceId===inv).nextAppointmentId;
+  const username=prefix+"-bill-reader";
+  ok(await clinic.api.action("staff.create",{username,password,displayName:"QA bill reader",role:"RECEPTION",permissions:["billing.view"]}));
+  const reader=await client(username);
+  ok(await clinic.api.action("appointment.reschedule",{appointmentId:id,patientId:p,doctorUserId:doctorId,startsAt:bookingDate+"T14:30"}));
+  let state=await reader.state();expect(state.appointments).toEqual([]);
+  expect(state.invoices.find(i=>i.invoiceId===inv).nextAppointment.time).toBe("14:30");
+  ok(await clinic.api.action("appointment.status",{appointmentId:id,status:"Cancelled"}));
+  state=await reader.state();expect(state.appointments).toEqual([]);
+  expect(state.invoices.find(i=>i.invoiceId===inv).nextAppointment.status).toBe("Cancelled");
+  await page.context().addCookies((await reader.context.storageState()).cookies);
+  await page.goto(`${baseURL}/#/billing/invoices/${inv}`);
+  await expect(page.locator(".next-appointment-summary")).toContainText("Cancelled");
+});
+
+test("hover reaches the cross after a late hold frame and stops when settled", async ({page}) => {
+  await page.addInitScript(()=>{
+    const raf=requestAnimationFrame.bind(window),timer=setTimeout.bind(window);
+    let pointer=0,held=false,delayed=false;
+    document.addEventListener("pointermove",()=>{pointer=performance.now();held=false;delayed=false},{capture:true});
+    window.setTimeout=(fn,ms,...args)=>timer(()=>{if(ms===310)held=true;fn(...args)},ms);
+    window.requestAnimationFrame=fn=>raf(t=>{if(held&&!delayed){t=pointer+295;delayed=true}fn(t)});
+  });
+  await page.goto(baseURL);await page.getByRole("heading",{name:"Welcome back",exact:true}).waitFor();
+  for(let n=0;n<3;n++){
+    await page.evaluate(()=>{window.dispatchEvent(new Event("blur"));window.dispatchEvent(new Event("focus"))});
+    await page.mouse.move(190+n*24,270);
+    await expect(page.locator("idea-auth-field")).toHaveAttribute("data-motion","cross");
+  }
+  expect(await page.locator("idea-auth-field").evaluate(async el=>{
+    let before=el.dataset.frames;
+    for(let n=0;n<16;n++){await new Promise(r=>setTimeout(r,200));if(el.dataset.frames===before)return true;before=el.dataset.frames}return false;
+  })).toBe(true);
+  await page.emulateMedia({reducedMotion:"reduce"});
+  await expect(page.locator("idea-auth-field")).toHaveAttribute("data-motion","static");
+});
+
+test("saved draft edits preserve snapshots and save split payments only on issue", async ({page}) => {
+  const p=await newPatient("QA draft correction patient");
+  const service=ok(await clinic.api.action("service.save",{name:"QA saved draft treatment",unit:"procedure",unitPrice:100})).id;
+  const inv=ok(await clinic.api.action("invoice.create",{patientId:p,lines:[{serviceId:service,quantity:1}],payments:[{method:"Cash",amount:20}],nextAppointment:{date:bookingDate,doctorUserId:doctorId,time:"15:00"}})).id;
+  const appointment=(await clinic.api.state()).invoices.find(i=>i.invoiceId===inv).nextAppointmentId;
+  ok(await clinic.api.action("service.save",{serviceId:service,name:"QA renamed treatment",unit:"tooth",unitPrice:500,active:"N"}));
+  await openAsOwner(page,`billing/invoices/${inv}`);
+  await page.getByRole("button",{name:"Edit draft",exact:true}).click();
+  await expect(page.locator("#bill-form")).toBeVisible();
+  await expect(page.getByLabel("Item description",{exact:true})).toHaveValue("QA saved draft treatment");
+  await expect(page.getByLabel("Unit price",{exact:true})).toHaveValue("100");
+  await expect.poll(()=>page.evaluate(()=>document.querySelector(".app-shell").getBoundingClientRect().left >= document.querySelector(".sidebar").getBoundingClientRect().right)).toBe(true);
+  await page.screenshot({path:"output/qa/draft-editor-desktop.png",fullPage:true});
+  await page.setViewportSize({width:390,height:844});
+  await expect.poll(()=>page.evaluate(()=>document.querySelector(".sidebar").getBoundingClientRect().right <= 0)).toBe(true);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.screenshot({path:"output/qa/draft-editor-mobile.png",fullPage:true});
+  await page.setViewportSize({width:1280,height:720});
+  await page.getByLabel("Quantity",{exact:true}).fill("2");
+  await page.getByLabel("Unit price",{exact:true}).fill("90");
+  await page.getByLabel("Amount received now (₹)",{exact:true}).fill("50");
+  await page.getByRole("button",{name:"Split payment",exact:true}).click();
+  await page.getByLabel("Amount received now (₹) 2",{exact:true}).fill("30");
+  await page.getByRole("button",{name:"Save draft changes",exact:true}).click();
+  await expect(page.locator(".bill-preview")).toContainText("₹180.00");
+  let state=await clinic.api.state();
+  expect(state.invoices.find(i=>i.invoiceId===inv).status).toBe("Draft");
+  expect(state.receipts.filter(r=>r.patientId===p)).toEqual([]);
+  expect(state.appointments.filter(a=>a.appointmentId===appointment)).toHaveLength(1);
+  await page.getByRole("button",{name:"Edit draft",exact:true}).click();
+  await page.getByRole("button",{name:"Save & issue bill",exact:true}).click();
+  await expect(page.locator(".bill-preview")).toContainText("Due: ₹100.00");
+  state=await clinic.api.state();const issued=state.invoices.find(i=>i.invoiceId===inv);
+  expect(issued.status).toBe("Issued");expect(Number(issued.total)).toBe(180);expect(Number(issued.paid)).toBe(80);
+  expect(state.receipts.filter(r=>r.patientId===p)).toHaveLength(2);
+  expect(state.appointments.filter(a=>a.appointmentId===appointment)).toHaveLength(1);
+  const noted=ok(await clinic.api.action("invoice.create",{patientId:p,lines:[{description:"QA dated follow-up",quantity:1,unitPrice:10}],nextAppointment:{date:bookingDate,doctorUserId:doctorId,reason:"QA original note"}})).id;
+  await page.goto(`${baseURL}/#/billing/invoices/${noted}/edit`);
+  await page.reload(); // Fetch the draft just created through the separate API client.
+  await expect(page.getByLabel("Next appointment dentist",{exact:true})).toHaveValue(doctorId);
+  await page.getByRole("textbox",{name:/^Next appointment note/}).fill("QA corrected note");
+  await page.getByRole("button",{name:"Save draft changes",exact:true}).click();
+  await expect(page.locator(".bill-preview")).toBeVisible();
+  const note=JSON.parse((await clinic.api.state()).invoices.find(i=>i.invoiceId===noted).nextAppointmentJson);
+  expect(note.doctorUserId).toBe(doctorId);expect(note.reason).toBe("QA corrected note");
+});
+
+test("draft updates enforce permissions, versioning, patient ownership and issued locks", async () => {
+  const p=await newPatient("QA guarded draft patient"), other=await newPatient("QA replacement patient");
+  const inv=ok(await clinic.api.action("invoice.create",{patientId:p,lines:[{description:"QA draft item",quantity:1,unitPrice:100}]})).id;
+  let state=await clinic.api.state(), row=state.invoices.find(i=>i.invoiceId===inv),line=state.lines.find(l=>l.invoiceId===inv);
+  const payload={invoiceId:inv,draftVersion:row.draftVersion,patientId:p,lines:[{invoiceLineId:line.invoiceLineId,description:line.description,unit:line.unit,quantity:2,unitPrice:100}],payments:[]};
+  const username=prefix+"-draft-reader";
+  ok(await clinic.api.action("staff.create",{username,password,displayName:"QA draft reader",role:"RECEPTION",permissions:["billing.view"]}));
+  denied(await (await client(username)).action("invoice.update",payload));
+  const foreign=await tenant("foreign");denied(await foreign.api.action("invoice.update",payload));
+  const results=await Promise.all([clinic.api.action("invoice.update",payload),clinic.api.action("invoice.update",payload)]);
+  expect(results.filter(r=>r.ok)).toHaveLength(1);expect(results.filter(r=>!r.ok)).toHaveLength(1);
+  state=await clinic.api.state();row=state.invoices.find(i=>i.invoiceId===inv);line=state.lines.find(l=>l.invoiceId===inv);
+  denied(await clinic.api.action("invoice.update",{...payload,draftVersion:row.draftVersion,lines:[{invoiceLineId:line.invoiceLineId,description:line.description,unit:line.unit,quantity:1,unitPrice:-1}]}));
+  expect(Number((await clinic.api.state()).invoices.find(i=>i.invoiceId===inv).total)).toBe(200);
+  ok(await clinic.api.action("invoice.update",{invoiceId:inv,draftVersion:row.draftVersion,patientId:other,lines:[{description:"QA replacement",quantity:1,unitPrice:150}],payments:[],issue:true}));
+  denied(await clinic.api.action("invoice.update",{...payload,draftVersion:row.draftVersion+1}));
+  expect((await clinic.api.state()).invoices.find(i=>i.invoiceId===inv).patientId).toBe(other);
+});
+
+
+test("draft charge changes roll back safely and keep booked appointment history", async ({page}) => {
+  const p=await newPatient("QA draft charge patient"), other=await newPatient("QA other charge patient");
+  const charge=ok(await clinic.api.action("charge.create",{patientId:p,lines:[{description:"QA reserved charge",quantity:1,unitPrice:100}]})).id;
+  const inv=ok(await clinic.api.action("invoice.create",{patientId:p,chargeIds:[charge],nextAppointment:{date:bookingDate,doctorUserId:doctorId,time:"16:00"}})).id;
+  let state=await clinic.api.state(), row=state.invoices.find(i=>i.invoiceId===inv);
+  const appointment=row.nextAppointmentId;
+  const update={invoiceId:inv,draftVersion:row.draftVersion,patientId:other,lines:[{description:"QA replacement charge",quantity:1,unitPrice:150}],payments:[]};
+  denied(await clinic.api.action("invoice.update",update));
+  expect((await clinic.api.state()).charges.find(c=>c.chargeId===charge).invoiceId).toBe(inv);
+  const invalid={...update,nextAppointment:null,lines:[{description:"QA bad line",quantity:0,unitPrice:150}]};
+  denied(await clinic.api.action("invoice.update",invalid));
+  expect((await clinic.api.state()).invoices.find(i=>i.invoiceId===inv).patientId).toBe(p);
+  ok(await clinic.api.action("invoice.update",{...update,nextAppointment:null}));
+  state=await clinic.api.state();row=state.invoices.find(i=>i.invoiceId===inv);
+  expect(state.charges.find(c=>c.chargeId===charge)).toMatchObject({status:"Billable",invoiceId:null});
+  expect(row.nextAppointmentId).toBeNull();
+  expect(state.appointments.find(a=>a.appointmentId===appointment).status).toBe("Booked");
+  denied(await clinic.api.action("invoice.issue",{invoiceId:inv,draftVersion:update.draftVersion}));
+  const otherInvoice=ok(await clinic.api.action("invoice.create",{patientId:p,lines:[{description:"QA unrelated line",quantity:1,unitPrice:1}]})).id;
+  const foreignLine=(await clinic.api.state()).lines.find(l=>l.invoiceId===otherInvoice);
+  denied(await clinic.api.action("invoice.update",{...update,draftVersion:row.draftVersion,nextAppointment:null,lines:[{invoiceLineId:foreignLine.invoiceLineId,description:"QA wrong line",unit:"item",quantity:1,unitPrice:150}]}));
+  await openAsOwner(page,`billing/invoices/${inv}/edit`);
+  await expect(page.getByLabel("Amount received now (₹)",{exact:true})).toBeVisible();
+  await page.getByLabel("Amount received now (₹)",{exact:true}).fill("25");
+  await page.getByRole("button",{name:"Save draft changes",exact:true}).click();
+  await expect(page.locator(".bill-preview")).toBeVisible();
+  state=await clinic.api.state();row=state.invoices.find(i=>i.invoiceId===inv);
+  expect(JSON.parse(row.draftPaymentsJson)).toEqual([{amount:25,method:"Cash",reference:""}]);
+  const cancelled=ok(await clinic.api.action("invoice.create",{patientId:other,lines:[{description:"QA cancelled draft",quantity:1,unitPrice:1}]})).id;
+  ok(await clinic.api.action("invoice.cancel",{invoiceId:cancelled,reason:"QA cancelled draft"}));
+  denied(await clinic.api.action("invoice.update",{...update,invoiceId:cancelled,draftVersion:1}));
+});
+
+test("schedule collisions and restricted removals preserve hours, and revoked access closes the editor", async ({page}) => {
+  const next=weekday===7?1:weekday+1;
+  ok(await clinic.api.action("schedule.save",{doctorUserId:ownerId,weekday:next,opensAt:"10:00",closesAt:"12:00",slotMinutes:30}));
+  denied(await clinic.api.action("schedule.save",{doctorUserId:ownerId,weekday:next,originalDoctorUserId:ownerId,originalWeekday:weekday,opensAt:"11:00",closesAt:"13:00",slotMinutes:30}));
+  const state=await clinic.api.state();
+  expect(state.schedules.filter(s=>s.doctorUserId===ownerId)).toHaveLength(2);
+  expect(state.schedules.find(s=>s.doctorUserId===ownerId&&Number(s.weekday)===next).opensAt).toBe("10:00");
+  const username=prefix+"-revoke";
+  const staff=ok(await clinic.api.action("staff.create",{username,password,displayName:"QA revoked biller",role:"RECEPTION",permissions:["billing.manage"]})).id;
+  const restricted=await client(username);
+  denied(await restricted.action("schedule.remove",{doctorUserId:ownerId,weekday}));
+  const foreign=await tenant("edge");
+  const foreignOwner=sql(`SELECT user_id FROM membership WHERE organization_party_id=${q(foreign.org)} AND role='OWNER'`);
+  denied(await clinic.api.action("schedule.remove",{doctorUserId:foreignOwner,weekday}));
+  await page.clock.install({time:new Date()});
+  await page.context().addCookies((await restricted.context.storageState()).cookies);
+  await page.goto(`${baseURL}/#/billing/invoices/new`);
+  await expect(page.locator("#bill-form")).toBeVisible();
+  ok(await clinic.api.action("staff.update",{userId:staff,displayName:"QA revoked biller",role:"RECEPTION",permissions:["patients.view"]}));
+  const refreshed=page.waitForResponse(r=>new URL(r.url()).pathname==="/state");
+  await page.clock.fastForward(31000);await refreshed;
+  await expect(page.locator("#bill-form")).toHaveCount(0);
+});

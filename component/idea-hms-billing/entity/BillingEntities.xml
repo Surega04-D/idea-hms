@@ -34,6 +34,7 @@
   </entity>
   <entity entity-name="Invoice" package="idea.hms">
     <field name="invoiceId" type="id" is-pk="true"/>
+    <field name="draftVersion" type="number-integer" default="1"/>
     <field name="nextAppointmentJson" type="text-long"/>
     <field name="nextAppointmentId" type="id"/>
     <field name="draftPaymentsJson" type="text-long"/>
