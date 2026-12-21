@@ -3,6 +3,7 @@ const { execFileSync } = require("node:child_process");
 const fs = require("node:fs");
 const crypto = require("node:crypto");
 const { submitSignIn } = require("./support/sign-in.cjs");
+const { postWithRateLimit, submitSignup } = require("./support/auth-rate.cjs");
 const baseURL = process.env.IDEA_TEST_URL || "http://localhost:4180";
 const environment = Object.fromEntries(
   fs
@@ -53,7 +54,7 @@ async function context() {
 }
 async function signIn(client, username, secret = password) {
   const session = await (await client.get("/session")).json();
-  const result = await client.post("/login", {
+  const result = await postWithRateLimit(client, "/login", {
     data: { username, password: secret },
     headers: { "X-CSRF-Token": session.csrf },
   });
@@ -119,11 +120,7 @@ test("renews session tokens for signup, failed sign-in and sign-out", async ({ p
 
   // The form stays open while its server session expires.
   await context.clearCookies();
-  const signupReply = page.waitForResponse(response =>
-    new URL(response.url()).pathname === "/signup" && response.request().method() === "POST"
-  );
-  await page.getByRole("button", { name: "Create clinic account", exact: true }).click();
-  const response = await signupReply;
+  const response = await submitSignup(page);
   if (response.ok() && (await response.json()).ok) captureFixture(code);
   expect(response.status()).toBe(200);
   await expect(page.getByRole("heading", { name: "Your clinic is ready" })).toBeVisible();
@@ -131,7 +128,7 @@ test("renews session tokens for signup, failed sign-in and sign-out", async ({ p
 
   // Moqui also renews the session token when a password is rejected.
   await page.getByLabel("Password", { exact: true }).fill(password + "wrong");
-  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await submitSignIn(page, 401);
   await expect(page.locator("#auth-error")).toContainText("Sign-in failed.");
   await page.getByLabel("Password", { exact: true }).fill(password);
   await submitSignIn(page);
@@ -149,7 +146,7 @@ test("renews session tokens for signup, failed sign-in and sign-out", async ({ p
   expect(state.mode).toBe("clinic");
   expect(state.user.role).toBe("OWNER");
   // Renewing tokens must not permit a POST with an invalid token.
-  const invalid = await context.request.post("/signup", {
+  const invalid = await postWithRateLimit(context.request, "/signup", {
     data: { payload: {}, requestKey: crypto.randomUUID() },
     headers: { "X-CSRF-Token": "expired-token" },
   });
@@ -162,7 +159,7 @@ test("tenant self-registration, isolation, SaaS access controls and persistent s
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
   page.on("console", (message) => {
-    if (message.type() === "error") errors.push(message.text());
+    if (message.type() === "error" && !message.text().includes("429 (Too Many Requests)")) errors.push(message.text());
   });
   await page.goto("/");
   await expect(
@@ -226,9 +223,8 @@ test("tenant self-registration, isolation, SaaS access controls and persistent s
     path: "output/qa/create-account-v02.png",
     fullPage: true,
   });
-  await page
-    .getByRole("button", { name: "Create clinic account", exact: true })
-    .click();
+  const signupA = await submitSignup(page);
+  expect(signupA.status()).toBe(200);
   await expect(
     page.getByRole("heading", { name: "Your clinic is ready" }),
   ).toBeVisible();
@@ -238,7 +234,7 @@ test("tenant self-registration, isolation, SaaS access controls and persistent s
     emailA,
   );
   await page.getByLabel("Password", { exact: true }).fill(password);
-  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await submitSignIn(page);
   await expect(
     page.getByRole("heading", { name: "Overview", exact: true }),
   ).toBeVisible();
@@ -321,7 +317,7 @@ test("tenant self-registration, isolation, SaaS access controls and persistent s
     organizationPartyId: fixtures[0].org,
   };
   const key = crypto.randomUUID();
-  const signup = await publicClient.post("/signup", {
+  const signup = await postWithRateLimit(publicClient, "/signup", {
     data: { payload, requestKey: key },
     headers: { "X-CSRF-Token": publicSession.csrf },
   });
@@ -329,7 +325,7 @@ test("tenant self-registration, isolation, SaaS access controls and persistent s
   const signupResult = await signup.json();
   expect(signupResult.ok, JSON.stringify(signupResult)).toBe(true);
   captureFixture(prefix + "-b");
-  const replay = await publicClient.post("/signup", {
+  const replay = await postWithRateLimit(publicClient, "/signup", {
     data: { payload, requestKey: key },
     headers: { "X-CSRF-Token": publicSession.csrf },
   });
@@ -340,7 +336,7 @@ test("tenant self-registration, isolation, SaaS access controls and persistent s
   expect((await taken.json()).available).toBe(false);
   const invalid = await publicClient.get("/check-workspace?code=admin");
   expect((await invalid.json()).valid).toBe(false);
-  const noCsrf = await publicClient.post("/signup", {
+  const noCsrf = await postWithRateLimit(publicClient, "/signup", {
     data: { payload, requestKey: crypto.randomUUID() },
   });
   expect([401, 403]).toContain(noCsrf.status());
@@ -430,7 +426,7 @@ test("tenant self-registration, isolation, SaaS access controls and persistent s
   await page.getByRole("button", { name: "Sign out", exact: true }).click();
   await page.getByLabel("Username", { exact: true }).fill("owner");
   await page.getByLabel("Password", { exact: true }).fill(ownerPassword);
-  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await submitSignIn(page);
   await expect(
     page.getByRole("heading", { name: "SaaS overview", exact: true }),
   ).toBeVisible();
