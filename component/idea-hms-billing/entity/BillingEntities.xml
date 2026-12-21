@@ -13,6 +13,35 @@
     <field name="updatedAt" type="date-time"/>
     <index name="IDEA_SERVICE_NAME" unique="true"><index-field name="organizationPartyId"/><index-field name="nameKey"/></index>
   </entity>
+  <entity entity-name="MedicineBatch" package="idea.hms">
+    <field name="batchId" type="id" is-pk="true"/>
+    <field name="organizationPartyId" type="id"/>
+    <field name="serviceId" type="id"/>
+    <field name="batchNumber" type="text-short"/>
+    <field name="batchKey" type="text-short"/>
+    <field name="expiryDate" type="date"/>
+    <field name="unit" type="text-short"/>
+    <field name="openingQuantity" type="number-decimal"/>
+    <field name="onHand" type="number-decimal"/>
+    <field name="createdAt" type="date-time"/>
+    <index name="IDEA_MED_BATCH" unique="true"><index-field name="organizationPartyId"/><index-field name="serviceId"/><index-field name="batchKey"/></index>
+  </entity>
+  <entity entity-name="MedicineStockMovement" package="idea.hms">
+    <field name="movementId" type="id" is-pk="true"/>
+    <field name="organizationPartyId" type="id"/>
+    <field name="batchId" type="id"/>
+    <field name="serviceId" type="id"/>
+    <field name="invoiceId" type="id"/>
+    <field name="invoiceLineId" type="id"/>
+    <field name="movementType" type="text-short"/>
+    <field name="quantity" type="number-decimal"/>
+    <field name="reversesMovementId" type="id"/>
+    <field name="createdAt" type="date-time"/>
+    <field name="createdBy" type="id"/>
+    <index name="IDEA_MED_MOVE_INV"><index-field name="organizationPartyId"/><index-field name="invoiceId"/></index>
+    <index name="IDEA_MED_MOVE_BATCH"><index-field name="organizationPartyId"/><index-field name="batchId"/></index>
+    <index name="IDEA_MED_MOVE_REVERSE" unique="true"><index-field name="organizationPartyId"/><index-field name="reversesMovementId"/></index>
+  </entity>
   <entity entity-name="ChargeItem" package="idea.hms">
     <field name="chargeId" type="id" is-pk="true"/>
     <field name="organizationPartyId" type="id"/>
