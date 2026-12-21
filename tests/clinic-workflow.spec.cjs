@@ -207,7 +207,12 @@ test("patient → appointment → clinical history → credit bill → receipt, 
     month: "2-digit",
     day: "2-digit",
   }).format(new Date());
-  const weekday = new Date(`${today}T12:00:00+05:30`).getUTCDay() || 7;
+  // Reproduce the audit's late-night condition without changing the server clock.
+  await page.clock.setFixedTime(new Date(`${today}T23:59:30+05:30`));
+  const futureDay = new Date(`${today}T12:00:00+05:30`);
+  futureDay.setUTCDate(futureDay.getUTCDate() + 2);
+  const bookingDate = futureDay.toISOString().slice(0, 10);
+  const weekday = futureDay.getUTCDay() || 7;
   ok(
     await administrator.action("schedule.save", {
       doctorUserId: doctorId,
@@ -223,7 +228,7 @@ test("patient → appointment → clinical history → credit bill → receipt, 
     .first()
     .click();
   await page.getByLabel("Doctor", { exact: true }).selectOption(doctorId);
-  await page.getByLabel("Appointment date", { exact: true }).fill(today);
+  await page.getByLabel("Appointment date", { exact: true }).fill(bookingDate);
   await expect(page.locator("#booking-slot")).not.toHaveValue("");
   const slot = await page.locator("#booking-slot").inputValue();
   await page
@@ -242,10 +247,15 @@ test("patient → appointment → clinical history → credit bill → receipt, 
   const booking = {
     patientId: testPatientId,
     doctorUserId: doctorId,
-    startsAt: `${today}T${slot}`,
+    startsAt: `${bookingDate}T${slot}`,
     reason: "Duplicate check",
   };
   no(await administrator.action("appointment.book", booking));
+  // Booking stays independent of remaining hours today. Move only this captured
+  // fixture to the real clinic day before exercising the consultation lifecycle.
+  sql(`UPDATE appointment SET starts_at=CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Kolkata', ends_at=(CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Kolkata') + INTERVAL '15 minutes' WHERE appointment_id=${quote(appointmentId)} AND organization_party_id=${quote(org)}`);
+  await page.clock.setFixedTime(Date.now());
+  await page.reload();
   await page.getByRole("button", { name: "Check in", exact: true }).click();
   await expect(page.locator("tbody")).toContainText("Checked in");
   // A doctor creates clinical history, reception receives no clinical payload.

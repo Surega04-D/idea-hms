@@ -224,6 +224,7 @@ const homePage = () =>
 const owner = () => state?.user.role === "OWNER";
 const patient = (id) => state.patients.find((p) => p.patientId === id);
 const memberName = (id) =>
+  state.memberNames?.[id] ||
   state.members.find((m) => m.userId === id)?.displayName || "Clinician";
 const doctors = () =>
   state.members.filter((m) => ["OWNER", "DOCTOR"].includes(m.role));
@@ -1137,7 +1138,7 @@ function appointmentForm(patientId = "", appointmentId = "", followUp = null) {
     : followUp?.date || appointmentDate || min;
   const selectedDoctor =
     a?.doctorUserId || followUp?.doctorUserId || doctors()[0]?.userId || "";
-  const body = `<div class="form-stack">${select("Patient", "patientId", [["", "Select patient"], ...state.patients.map((p) => [p.patientId, `${p.name} · ${p.mrn} · ${p.phone}`])], pId, "required")}${select(
+  const body = `<div class="form-stack">${select("Patient", "patientId", [["", "Select patient"], ...state.patients.map((p) => [p.patientId, `${p.name} · ${p.mrn} · ${p.phone}`])], pId, 'required id="booking-patient"')}${select(
     "Doctor",
     "doctorUserId",
     doctors().map((d) => [d.userId, d.displayName]),
@@ -1171,7 +1172,8 @@ function appointmentForm(patientId = "", appointmentId = "", followUp = null) {
   );
   const slots = () => {
     const d = $("#booking-date").value,
-      doctorId = $("#booking-doctor").value;
+      doctorId = $("#booking-doctor").value,
+      selectedPatientId = $("#booking-patient").value;
     const dateObj = new Date(`${d}T12:00:00`);
     const weekday = dateObj.getDay() === 0 ? 7 : dateObj.getDay();
     const s = state.schedules.find(
@@ -1191,7 +1193,7 @@ function appointmentForm(patientId = "", appointmentId = "", followUp = null) {
         const end = new Date(start.getTime() + Number(s.slotMinutes) * 60000);
         const occupied = state.appointments.some(
           (b) =>
-            b.doctorUserId === doctorId &&
+            (b.doctorUserId === doctorId || b.patientId === selectedPatientId) &&
             b.appointmentId !== appointmentId &&
             !["Cancelled", "No show"].includes(b.status) &&
             toDate(b.startsAt) < end &&
@@ -1217,6 +1219,7 @@ function appointmentForm(patientId = "", appointmentId = "", followUp = null) {
   };
   $("#booking-date").addEventListener("change", slots);
   $("#booking-doctor").addEventListener("change", slots);
+  $("#booking-patient").addEventListener("change", slots);
   slots();
 }
 function visitForm(id) {

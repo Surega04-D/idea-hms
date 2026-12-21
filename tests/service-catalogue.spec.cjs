@@ -2,6 +2,7 @@ const { test, expect, request } = require("@playwright/test");
 const { execFileSync } = require("node:child_process");
 const crypto = require("node:crypto");
 const { submitSignIn } = require("./support/sign-in.cjs");
+const { postWithRateLimit } = require("./support/auth-rate.cjs");
 const baseURL = process.env.IDEA_TEST_URL || "http://localhost:4180";
 const prefix = `catalogue-${Date.now()}`;
 const password = crypto.randomBytes(20).toString("base64") + "!9a";
@@ -76,7 +77,7 @@ async function tenant(suffix) {
     email = `${workspaceCode}@example.com`;
   const signup = ok(
     await (
-      await context.post("/signup", {
+      await postWithRateLimit(context, "/signup", {
         data: {
           payload: {
             clinicName: `QA catalogue clinic ${suffix}`,

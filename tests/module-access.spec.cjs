@@ -1,4 +1,5 @@
 const { submitSignIn } = require("./support/sign-in.cjs");
+const { postWithRateLimit } = require("./support/auth-rate.cjs");
 const { test, expect, request } = require("@playwright/test");
 const { execFileSync } = require("node:child_process");
 const crypto = require("node:crypto");
@@ -72,7 +73,7 @@ async function tenant(suffix) {
   const workspaceCode = `${prefix}-${suffix}`,
     email = `${workspaceCode}@example.com`;
   const result = await (
-    await context.post("/signup", {
+    await postWithRateLimit(context, "/signup", {
       data: {
         payload: {
           clinicName: `QA access clinic ${suffix}`,
