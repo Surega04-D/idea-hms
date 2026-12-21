@@ -1,5 +1,6 @@
 <services>
   <service verb="get" noun="State" authenticate="anonymous-all" allow-remote="false">
+    <in-parameters><parameter name="queueRecordDate"/></in-parameters>
     <out-parameters><parameter name="result" type="Map"/></out-parameters>
     <actions><script><![CDATA[
       def access = ec.service.sync().name('idea.SecurityServices.get#Access').call().membership
@@ -25,6 +26,15 @@
       }
       def appointmentRecords = has('appointments.view') || billing ? rows('Appointment') : []
       def appointments = has('appointments.view') ? appointmentRecords.collect { clean(it,['appointmentId','patientId','doctorUserId','startsAt','endsAt','reason','status']) } : []
+      def queueNow=ec.user.nowTimestamp
+      def queueDate=java.sql.Date.valueOf(queueNow.toLocalDateTime().toLocalDate())
+      def queueFields=['queueEntryId','patientId','queueDate','tokenNumber','arrivalType','appointmentId','status','arrivedAt','calledAt','finishedAt']
+      def readQueue = { day -> has('appointments.view') ? ec.entity.find('idea.hms.QueueEntry').condition('organizationPartyId',org).condition('queueDate',day).disableAuthz().useCache(false).list().collect { clean(new LinkedHashMap(it),queueFields) } : [] }
+      def queue=readQueue(queueDate)
+      def recordDay=queueDate
+      if (queueRecordDate) { try { recordDay=java.sql.Date.valueOf(java.time.LocalDate.parse(queueRecordDate.toString())) } catch (Exception ignored) { recordDay=queueDate } }
+      def queueRecords=recordDay == queueDate ? queue : readQueue(recordDay)
+      def queueSummary=[total:queueRecords.size(),walkIns:queueRecords.count { it.arrivalType == 'Walk-in' },appointments:queueRecords.count { it.arrivalType == 'Appointment' },completed:queueRecords.count { it.status == 'Completed' },waiting:queueRecords.count { it.status in ['Waiting','Called'] },unrecorded:queueRecords.count { !it.arrivalType }]
       def visits = clinical ? rows('Visit').collect { clean(it,['visitId','patientId','appointmentId','doctorUserId','status','complaints','history','allergies','vitals','diagnosis','prescription','plan','followUp','startedAt','completedAt']) } : []
       def amendments = clinical ? rows('VisitAmendment').collect { clean(it,['amendmentId','visitId','userId','note','createdAt']) } : []
       def catalogue = billing || has('treatments.view') || has('medicines.view') ? rows('ServiceDefinition') : []
@@ -98,7 +108,7 @@
         balances[p.patientId] = [billed:gross,paid:paid,received:received,due:gross-paid,advance:received-paid,billable:sum(charges.findAll { it.patientId == p.patientId && it.status == 'Billable' }),draft:invoices.findAll { it.patientId == p.patientId && it.status == 'Draft' }.sum { it.total ?: BigDecimal.ZERO } ?: BigDecimal.ZERO]
       }
       invoices.each { inv -> inv.paid = sum(allocations.findAll { it.invoiceId == inv.invoiceId }); inv.due = inv.status == 'Issued' ? inv.total-inv.paid : BigDecimal.ZERO }
-      result = [ok:true,mode:'clinic',user:[userId:ec.user.userId,name:access.displayName,role:access.role,permissions:access.permissions,isPlatformAdmin:access.isPlatformAdmin],clinic:clean(new LinkedHashMap(clinic),['name','phone','address','description','clinicType','pincode','gstNumber']),patients:patients,members:members,memberNames:memberNames,appointments:appointments,followUps:followUps,visits:visits,amendments:amendments,schedules:has('appointments.view') || access.role == 'OWNER' ? rows('DoctorSchedule') : [],services:services,medicines:medicines,medicineBatches:medicineBatches,charges:charges,invoices:invoices,lines:lines,receipts:receipts,refunds:refunds,balances:balances,
+      result = [ok:true,mode:'clinic',user:[userId:ec.user.userId,name:access.displayName,role:access.role,permissions:access.permissions,isPlatformAdmin:access.isPlatformAdmin],clinic:clean(new LinkedHashMap(clinic),['name','phone','address','description','clinicType','pincode','gstNumber']),patients:patients,members:members,memberNames:memberNames,appointments:appointments,queue:queue,queueDate:queueDate.toString(),queueRecords:queueRecords,queueRecordDate:recordDay.toString(),queueSummary:queueSummary,serverNow:queueNow,followUps:followUps,visits:visits,amendments:amendments,schedules:has('appointments.view') || access.role == 'OWNER' ? rows('DoctorSchedule') : [],services:services,medicines:medicines,medicineBatches:medicineBatches,charges:charges,invoices:invoices,lines:lines,receipts:receipts,refunds:refunds,balances:balances,
         audit:access.role == 'OWNER' ? rows('AuditEvent').sort { a,b -> b.createdAt <=> a.createdAt }.take(100).collect { clean(it,['action','targetId','userId','createdAt']) } : []]
       ec.entity.makeValue('idea.hms.AuditEvent').setAll([auditEventId:UUID.randomUUID().toString(),organizationPartyId:org,userId:ec.user.userId,action:clinical ? 'clinical.workspace.read' : 'workspace.read',createdAt:ec.user.nowTimestamp]).create()
     ]]></script></actions>
@@ -127,7 +137,7 @@
       role=member.role
       def actionPermissions=[
         'patient.save':'patients.manage',
-        'appointment.book':'appointments.manage','appointment.reschedule':'appointments.manage','appointment.status':'appointments.manage',
+        'appointment.book':'appointments.manage','appointment.reschedule':'appointments.manage','appointment.status':'appointments.manage','queue.join':'appointments.manage','queue.register':'appointments.manage','queue.callNext':'appointments.manage','queue.finish':'appointments.manage','queue.skip':'appointments.manage','queue.cancel':'appointments.manage',
         'visit.start':'clinical.manage','visit.save':'clinical.manage','visit.amend':'clinical.manage',
         'service.save':'treatments.manage','service.status':'treatments.manage','medicine.save':'medicines.manage','medicine.status':'medicines.manage','medicine.stock.add':'medicines.manage',
         'charge.create':'billing.manage','charge.cancel':'billing.manage',
@@ -135,6 +145,7 @@
       ]
       if (actionPermissions[action] && !member.permissions.contains(actionPermissions[action])) fail('You do not have permission for this module action.')
       if (action in ['invoice.cancel','refund.create','schedule.save','schedule.remove','clinic.save','staff.create','staff.update','staff.disable']) allow(['OWNER'])
+      if (action == 'queue.register' && !member.permissions.contains('patients.manage')) fail('Patient Manage access is required to register a new patient.')
       if (!requestKey || requestKey.length() > 80) fail('A valid request key is required.')
       // Never retain an additional digest of password material in the request ledger.
       def fingerprintPayload=new LinkedHashMap(payload)
@@ -390,19 +401,73 @@
           create('MedicineStockMovement',[movementId:id(),batchId:batch.batchId,serviceId:movement.serviceId,invoiceId:invoice.invoiceId,invoiceLineId:movement.invoiceLineId,movementType:'Return',quantity:movement.quantity,reversesMovementId:movement.movementId,createdAt:now,createdBy:ec.user.userId])
         }
       }
+      def today=java.sql.Date.valueOf(now.toLocalDateTime().toLocalDate())
+      def todayQueue = { query('QueueEntry').condition('queueDate',today).list() }
+      def joinQueue = { String patientId, String requestedType=null, String appointmentId=null ->
+        get('Patient','patientId',patientId)
+        def entries=todayQueue()
+        def active=entries.find { it.patientId == patientId && it.status in ['Waiting','Called'] }
+        if (active && !requestedType) return active.queueEntryId
+        String arrivalType=requestedType ?: 'Walk-in'
+        if (!(arrivalType in ['Walk-in','Appointment'])) fail('Choose Walk-in or Appointment.')
+        def appointment=null
+        if (arrivalType == 'Appointment') {
+          appointment=get('Appointment','appointmentId',appointmentId)
+          if (appointment.patientId != patientId || appointment.startsAt.toLocalDateTime().toLocalDate() != today.toLocalDate() || !(appointment.status in ['Booked','Checked in'])) fail('Choose an appointment for this patient today.')
+          if (entries.any { it.appointmentId == appointmentId && it.queueEntryId != active?.queueEntryId }) fail('An arrival is already recorded for this appointment.')
+          if (appointment.status == 'Booked') { appointment.status='Checked in'; appointment.update() }
+        } else if (appointmentId) fail('Choose Appointment to link a booking.')
+        if (active) {
+          active.arrivalType=arrivalType; active.appointmentId=appointmentId; active.update()
+          return active.queueEntryId
+        }
+        int token=(entries.collect { it.tokenNumber as int }.max() ?: 0)+1
+        String queueId=id()
+        create('QueueEntry',[queueEntryId:queueId,patientId:patientId,queueDate:today,tokenNumber:token,arrivalType:arrivalType,appointmentId:appointmentId,status:'Waiting',arrivedAt:now])
+        queueId
+      }
       String target
       switch (action) {
+        case 'queue.register':
         case 'patient.save': {
-          def fields = [name:text('name',200,true),phone:text('phone',30,true),sex:text('sex',20,true),address:text('address',2000),birthDate:date(payload.birthDate)]
+          if (action == 'queue.register' && payload.patientId) fail('Choose an existing patient with Add patient instead.')
+          def existingPatient=payload.patientId ? get('Patient','patientId',payload.patientId) : null
+          boolean unknownBirthAllowed=existingPatient && !existingPatient.birthDate
+          def fields = [name:text('name',200,true),phone:text('phone',30,true),sex:text('sex',20,true),address:text('address',2000),birthDate:unknownBirthAllowed && !payload.birthDate ? null : date(payload.birthDate)]
           if (!(fields.sex in ['Female','Male','Other','Unknown'])) fail('Choose a valid sex.')
-          if (fields.birthDate.after(new java.util.Date())) fail('Birth date must not be in the future.')
+          if (fields.birthDate && fields.birthDate.after(new java.util.Date())) fail('Birth date must not be in the future.')
           if (!(fields.phone ==~ /[+0-9() .-]{6,30}/)) fail('Enter a valid phone number.')
           if (payload.patientId) {
-            def patient = get('Patient','patientId',payload.patientId); patient.setAll(fields).update(); target = patient.patientId
+            existingPatient.setAll(fields).update(); target = existingPatient.patientId
           } else {
             target = id(); def number = clinic.nextPatient as int; clinic.nextPatient = number+1; clinic.update()
             create('Patient',fields+[patientId:target,mrn:'IH-'+number.toString().padLeft(5,'0'),createdAt:now])
           }
+          if (action == 'queue.register') target=joinQueue(target,'Walk-in',null)
+          break
+        }
+        case 'queue.join': {
+          target=joinQueue(payload.patientId?.toString(),payload.arrivalType?.toString(),payload.appointmentId?.toString())
+          break
+        }
+        case 'queue.callNext': {
+          if (payload.queueDate != today.toString()) fail('The queue date changed. Refresh before calling the next patient.')
+          def entries=todayQueue()
+          if (entries.any { it.status == 'Called' }) fail('Finish or skip the current token before calling another patient.')
+          def next=entries.findAll { it.status == 'Waiting' }.sort { a,b -> (a.arrivedAt <=> b.arrivedAt) ?: (a.tokenNumber <=> b.tokenNumber) }.find()
+          if (!next) fail('No patients are waiting.')
+          next.status='Called'; next.calledAt=now; next.update(); target=next.queueEntryId
+          break
+        }
+        case 'queue.finish':
+        case 'queue.skip':
+        case 'queue.cancel': {
+          def token=get('QueueEntry','queueEntryId',payload.queueEntryId)
+          if (token.queueDate != today) fail('This token belongs to another day. Refresh today’s queue.')
+          String expected=action == 'queue.cancel' ? 'Waiting' : 'Called'
+          if (token.status != expected) fail('The token changed. Refresh the queue before continuing.')
+          token.status=action == 'queue.finish' ? 'Completed' : action == 'queue.skip' ? 'Skipped' : 'Cancelled'
+          token.finishedAt=now; token.update(); target=token.queueEntryId
           break
         }
         case 'appointment.book':
@@ -444,7 +509,11 @@
           def appt = get('Appointment','appointmentId',payload.appointmentId)
           def permitted = ['Booked':['Checked in','Cancelled','No show'],'Checked in':['Cancelled']]
           if (!(payload.status in (permitted[appt.status] ?: []))) fail('That appointment status change is not available.')
+          if (payload.status == 'Checked in') joinQueue(appt.patientId,'Appointment',appt.appointmentId)
           appt.status=payload.status; appt.update(); target=appt.appointmentId
+          if (payload.status == 'Cancelled') {
+            query('QueueEntry').condition('appointmentId',appt.appointmentId).condition('queueDate',today).list().findAll { it.status in ['Waiting','Called'] }.each { token -> token.status='Cancelled'; token.finishedAt=now; token.update() }
+          }
           break
         }
         case 'visit.start': {

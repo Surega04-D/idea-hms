@@ -102,7 +102,7 @@ const time = (v) =>
     : "—";
 const stamp = (v) => (v ? `${day(v)}, ${time(v)}` : "—");
 const age = (birth) => {
-  if (!birth) return "";
+  if (!birth) return "Age not recorded";
   const [year, month, date] = localDate(toDate(birth)).split("-").map(Number);
   const [todayYear, todayMonth, todayDate] = localDate().split("-").map(Number);
   let a = todayYear - year;
@@ -150,6 +150,9 @@ const select = (label, name, options, value = "", extra = "", full = false) =>
     .join("")}</select></label>`;
 let csrf = $('meta[name="csrf-token"]')?.content || "";
 let state = null;
+let stateLoadedAt = performance.now();
+let queueSaving = false;
+let queueRecordsDate = "";
 let busy = 0;
 let toastTimer;
 let patientQuery = "";
@@ -179,7 +182,7 @@ const accessModules = [
   [
     "appointments",
     "Appointments",
-    "Bookings, check-in and appointment changes.",
+    "Bookings, check-in, appointment changes and reception queue.",
   ],
   [
     "clinical",
@@ -268,7 +271,7 @@ async function api(path, body) {
     if (!response.ok || !result.ok) {
       if (
         (response.status === 401 ||
-          (response.status === 403 && path === "state")) &&
+          (response.status === 403 && path.split("?")[0] === "state")) &&
         path !== "login"
       ) {
         billDraft = null;
@@ -292,7 +295,9 @@ function notify(message) {
 }
 async function refresh({ preserveBill = false } = {}) {
   const form = $("#bill-form");
-  state = await api("state");
+  const recordsQuery = route()[0] === "queue" && route()[1] === "records" && queueRecordsDate ? `?queueRecordDate=${encodeURIComponent(queueRecordsDate)}` : "";
+  state = await api("state" + recordsQuery);
+  stateLoadedAt = performance.now();
   if (!canManage("billing")) billDraft = null;
   if (preserveBill && form?.isConnected && billDraft && canManage("billing")) {
     updateDraftTotal();
@@ -383,7 +388,7 @@ function layout(body, active) {
         ...(canView("overview") ? [["overview", "Overview", "overview"]] : []),
         ...(canView("patients") ? [["patients", "Patients", "patients"]] : []),
         ...(canView("appointments")
-          ? [["appointments", "Appointments", "calendar"]]
+          ? [["appointments", "Appointments", "calendar"], ["queue", "Queue", "patients"]]
           : []),
         ...(canClinical() ? [["history", "Clinical history", "history"]] : []),
         ...(canBilling() ? [["billing", "Billing", "billing"]] : []),
@@ -438,6 +443,75 @@ function platformPage(page = "platform") {
   );
 }
 
+const queueNumber = (entry) => String(entry.tokenNumber).padStart(3, "0");
+function queueArrivalMessage(id) {
+  const entry = state?.queue?.find((item) => item.queueEntryId === id);
+  if (!entry) return "Arrival recorded.";
+  return `Token ${queueNumber(entry)} ${entry.status === "Called" ? "is already called" : "is waiting"}.`;
+}
+function queueNow() {
+  return Number(toDate(state.serverNow)) + Math.max(0, performance.now() - stateLoadedAt);
+}
+function queueDuration(arrival, stop = "") {
+  const seconds = Math.max(0, Math.floor(((stop ? Number(toDate(stop)) : queueNow()) - Number(toDate(arrival))) / 1000));
+  const minutes = Math.floor(seconds / 60);
+  return `${minutes}m ${String(seconds % 60).padStart(2, "0")}s`;
+}
+function updateQueueTimers() {
+  if (!state || route()[0] !== "queue") return;
+  $$('[data-queue-wait]').forEach((el) => {
+    const value = queueDuration(el.dataset.queueWait, el.dataset.queueStop);
+    if (el.textContent !== value) el.textContent = value;
+  });
+}
+function queuePage() {
+  if (route()[1] === "records") return queueRecordsPage();
+  const entries = [...(state.queue || [])].sort((a,b) => Number(a.tokenNumber)-Number(b.tokenNumber));
+  const waiting = entries.filter((entry) => entry.status === "Waiting");
+  const current = entries.find((entry) => entry.status === "Called");
+  const manage = canManage("appointments");
+  const wait = (entry) => `<span data-queue-wait="${esc(toDate(entry.arrivedAt).toISOString())}" data-queue-stop="${entry.calledAt || entry.finishedAt ? esc(toDate(entry.calledAt || entry.finishedAt).toISOString()) : ""}">${queueDuration(entry.arrivedAt, entry.calledAt || entry.finishedAt)}</span>`;
+  layout(`${heading("Queue", `${day(state.queueDate + "T12:00:00+05:30")} · Patients are called in arrival order.`, manage ? button("Add patient", "queue-add", "", "primary", "plus") : "")}${queueTabs()}
+    <section class="card queue-current" id="queue-current" aria-live="polite"><div class="card-head"><h2>Now calling</h2>${!current && manage ? `<button type="button" class="btn primary" data-action="queue-next" ${waiting.length ? "" : "disabled"}>Call next</button>` : ""}</div><div class="card-body">${current ? `<div class="queue-current-patient"><strong class="queue-token">${queueNumber(current)}</strong><div><h2>${esc(patient(current.patientId).name)}</h2><p class="muted">${esc(patient(current.patientId).phone)} · Arrived ${esc(time(current.arrivedAt))}</p><p class="muted small">Called ${esc(time(current.calledAt))} · Waited ${wait(current)}</p></div>${manage ? `<div class="row">${button("Done", "queue-done", current.queueEntryId, "primary", "check")}</div>` : ""}</div>` : '<p class="muted">No patient is being called.</p>'}</div></section>
+    <section class="card mt" id="queue-waiting"><div class="card-head"><h2>Waiting (${waiting.length})</h2></div>${waiting.length ? `<div class="table-wrap"><table><thead><tr><th>Token</th><th>Patient</th><th>Arrived</th><th>Waiting</th></tr></thead><tbody>${waiting.map((entry) => `<tr data-queue-id="${esc(entry.queueEntryId)}"><td class="strong mono">${queueNumber(entry)}</td><td>${patientName(patient(entry.patientId))}<p class="muted small">${esc(patient(entry.patientId).phone)}</p></td><td>${esc(time(entry.arrivedAt))}</td><td>${wait(entry)}</td></tr>`).join("")}</tbody></table></div>` : '<div class="card-body muted">No patients waiting.</div>'}</section>
+`, "queue");
+}
+function queueTabs() {
+  const records = route()[1] === "records";
+  return `<div class="tabs"><a class="tab ${records ? "" : "active"}" href="#/queue">Queue</a><a class="tab ${records ? "active" : ""}" href="#/queue/records">Records</a></div>`;
+}
+function queueRecordsPage() {
+  const records = [...(state.queueRecords || [])].sort((a,b) => Number(a.tokenNumber)-Number(b.tokenNumber));
+  const summary = state.queueSummary || {};
+  const date = state.queueRecordDate || state.queueDate;
+  layout(`${heading("Queue records", "Daily arrivals and waiting times.")}${queueTabs()}<div class="stats">${stat("Total visits", number(summary.total || 0), "Arrivals recorded", "patients")}${stat("Walk-ins", number(summary.walkIns || 0), "Without an appointment", "patients")}${stat("Appointment arrivals", number(summary.appointments || 0), "Patients who checked in", "calendar")}${stat("Completed", number(summary.completed || 0), "Finished tokens", "check")}</div><section class="card"><div class="toolbar">${field("Records date", "queueRecordDate", date, "date", `id="queue-record-date" max="${state.queueDate}"`)}<span class="spacer"></span><span class="muted small">Waiting / called: ${number(summary.waiting || 0)}${summary.unrecorded ? ` · Arrival type not recorded: ${number(summary.unrecorded)}` : ""}</span></div>${records.length ? `<div class="table-wrap"><table><thead><tr><th>Token</th><th>Patient</th><th>Arrival type</th><th>Arrived</th><th>Called</th><th>Finished</th><th>Waited</th><th>Status</th></tr></thead><tbody>${records.map((entry) => `<tr data-record-id="${esc(entry.queueEntryId)}"><td>${queueNumber(entry)}</td><td>${patientName(patient(entry.patientId))}<p class="muted small">${esc(patient(entry.patientId).phone)}</p></td><td>${esc(entry.arrivalType || "Not recorded")}</td><td>${esc(time(entry.arrivedAt))}</td><td>${esc(time(entry.calledAt))}</td><td>${esc(time(entry.finishedAt))}</td><td>${queueDuration(entry.arrivedAt, entry.calledAt || entry.finishedAt || state.serverNow)}</td><td>${pill(entry.status)}</td></tr>`).join("")}</tbody></table></div>` : '<div class="card-body muted">No arrivals recorded for this date.</div>'}</section>`, "queue");
+}
+function queueAddForm() {
+  if (!canManage("appointments")) return;
+  drawer("Add patient to queue", "Choose an existing patient to give them a token.",
+    `<div class="form-stack">${patientSelect()}${select("Arrival type", "arrivalType", ["Walk-in", "Appointment"], "Walk-in")}<div id="queue-appointment-row" hidden>${select("Today's appointment", "appointmentId", [["", "Select appointment"]], "")}</div>${canManage("patients") ? button("Register new patient", "queue-register", "", "", "plus") : ""}<p class="muted small">Arrival time is recorded automatically. The patient joins the end of today's queue.</p></div>`, "Give token",
+    async (data, key) => {
+      const out = await mutate("queue.join", { patientId: data.patientId, arrivalType: data.arrivalType, ...(data.arrivalType === "Appointment" ? {appointmentId:data.appointmentId} : {}) }, key);
+      closeDrawer();go("queue");
+      notify(queueArrivalMessage(out.id));
+    });
+  const form = $("#drawer-form");
+  const patientInput = $('[name="patientId"]', form), typeInput = $('[name="arrivalType"]', form), appointmentInput = $('[name="appointmentId"]', form);
+  const showAppointment = () => {
+    const booked = typeInput.value === "Appointment";
+    $("#queue-appointment-row", form).hidden = !booked;
+    appointmentInput.required = booked;
+  };
+  patientInput.addEventListener("change", () => {
+    const bookings = state.appointments.filter((appointment) => appointment.patientId === patientInput.value && localDate(toDate(appointment.startsAt)) === state.queueDate && ["Booked", "Checked in"].includes(appointment.status));
+    appointmentInput.innerHTML = '<option value="">Select appointment</option>' + bookings.map((appointment) => `<option value="${esc(appointment.appointmentId)}">${esc(time(appointment.startsAt))} · ${esc(memberName(appointment.doctorUserId))}</option>`).join("");
+    const active = state.queue.find((entry) => entry.patientId === patientInput.value && ["Waiting", "Called"].includes(entry.status));
+    typeInput.value = active?.arrivalType || (bookings.length ? "Appointment" : "Walk-in");
+    appointmentInput.value = active?.appointmentId || bookings[0]?.appointmentId || "";
+    showAppointment();
+  });
+  typeInput.addEventListener("change", showAppointment);
+}
 function appointmentTable(list, compact = false) {
   if (!list.length)
     return empty(
@@ -1037,7 +1111,7 @@ function render() {
   if (state.mode === "platform")
     return platformPage(route()[0] === "tenants" ? "tenants" : "platform");
   const [page = homePage(), id, tab, detail] = route();
-  const requested = page === "history" ? "clinical" : page;
+  const requested = page === "history" ? "clinical" : page === "queue" ? "appointments" : page;
   if (
     (page === "settings" && !owner()) ||
     (accessModules.some(([key]) => key === requested) && !canView(requested)) ||
@@ -1070,6 +1144,7 @@ function render() {
   else if (page === "patients") patientsPage();
   else if (page === "history" && canClinical()) patientsPage(true);
   else if (page === "appointments") appointmentsPage();
+  else if (page === "queue") queuePage();
   else if (page === "billing") billingPage(id || "invoices", tab, detail);
   else if (page === "settings") settingsPage();
   else if (page === "treatments") cataloguePage();
@@ -1137,21 +1212,22 @@ function drawer(
     ).focus();
   });
 }
-function patientForm(id) {
+function patientForm(id, queueMode = false) {
   const p = id ? patient(id) : {};
   drawer(
     id ? "Edit patient" : "Register patient",
     "A single patient record for all future visits.",
-    `<div class="form-grid">${field("Full name", "name", p.name, "text", 'required maxlength="200" autocomplete="name"', true)}${field("Date of birth", "birthDate", p.birthDate ? localDate(toDate(p.birthDate)) : "", "date", `required max="${localDate()}"`)}${select("Sex", "sex", [["", "Select sex"], "Female", "Male", "Other", "Unknown"], p.sex, "required")}${field("Phone number", "phone", p.phone, "tel", 'required maxlength="30" autocomplete="tel"', true)}${area("Address · optional", "address", p.address, 'maxlength="2000"')}</div><div class="info-box mt">A patient ID is assigned automatically. Search existing patients before registering to avoid duplicate records.</div>`,
-    "Save patient",
+    `<div class="form-grid">${field("Full name", "name", p.name, "text", 'required maxlength="200" autocomplete="name"', true)}${field("Date of birth", "birthDate", p.birthDate ? localDate(toDate(p.birthDate)) : "", "date", `${id && !p.birthDate ? "" : "required "}max="${localDate()}"`)}${select("Sex", "sex", [["", "Select sex"], "Female", "Male", "Other", "Unknown"], p.sex, "required")}${field("Phone number", "phone", p.phone, "tel", 'required maxlength="30" autocomplete="tel"', true)}${area("Address · optional", "address", p.address, 'maxlength="2000"')}</div><div class="info-box mt">A patient ID is assigned automatically. Search existing patients before registering to avoid duplicate records.</div>`,
+    queueMode ? "Give token" : "Save patient",
     async (data, key) => {
       const out = await mutate(
-        "patient.save",
+        queueMode ? "queue.register" : "patient.save",
         { ...data, ...(id ? { patientId: id } : {}) },
         key,
       );
       closeDrawer();
-      go(`patients/${out.id}/profile`);
+      go(queueMode ? "queue" : `patients/${out.id}/profile`);
+      if (queueMode) return notify(queueArrivalMessage(out.id));
       notify(id ? "Patient details updated." : "Patient registered.");
     },
   );
@@ -2105,6 +2181,31 @@ document.addEventListener("click", async (event) => {
         go("patients");
         setTimeout(() => $("#patient-search")?.focus(), 0);
         break;
+      case "queue-add":
+        queueAddForm();
+        break;
+      case "queue-register":
+        if (canManage("patients") && canManage("appointments")) patientForm("", true);
+        break;
+      case "queue-next":
+      case "queue-done":
+      case "queue-skip":
+        if (queueSaving) break;
+        queueSaving = true;
+        el.disabled = true;
+        try {
+          const operation = {"queue-next":"queue.callNext", "queue-done":"queue.finish", "queue-skip":"queue.skip"}[action];
+          const out = await mutate(operation, action === "queue-next" ? {queueDate:state.queueDate} : {queueEntryId:id});
+          const token = state.queue.find((entry) => entry.queueEntryId === out.id);
+          if (token) notify(`Token ${queueNumber(token)} ${token.status === "Called" ? "called" : "completed"}.`);
+        } finally {
+          queueSaving = false;
+          if (el.isConnected) el.disabled = false;
+        }
+        break;
+      case "queue-remove":
+        simpleAction("Remove from queue", "The token stays in today's history.", '<p>Remove this patient from the waiting queue?</p>', "Remove", "queue.cancel", {queueEntryId:id});
+        break;
       case "patient-new":
         patientForm();
         break;
@@ -2536,14 +2637,27 @@ window.addEventListener("hashchange", () => {
   captureBillDraft(false);
   mobileNavOpen = false;
   closeDrawer();
-  render();
+  if (route()[0] === "queue" && route()[1] === "records") refresh().catch((error) => notify(error.message));
+  else render();
   window.scrollTo(0, 0);
+});
+document.addEventListener("change", async (event) => {
+  if (event.target.id !== "queue-record-date" || !event.target.value) return;
+  queueRecordsDate = event.target.value;
+  event.target.disabled = true;
+  try { await refresh(); }
+  catch (error) { if (event.target.isConnected) event.target.disabled = false; notify(error.message); }
 });
 setInterval(() => {
   captureBillDraft(false);
-  if (state && document.visibilityState === "visible" && !$(".drawer") && !busy)
+  if (state && route()[0] !== "queue" && document.visibilityState === "visible" && !$(".drawer") && !busy)
     refresh({ preserveBill: true }).catch((e) => notify(e.message));
 }, 30000);
+setInterval(() => {
+  if (state && route()[0] === "queue" && document.visibilityState === "visible" && !$(".drawer") && !busy)
+    refresh().catch((error) => notify(error.message));
+}, 10000);
+setInterval(updateQueueTimers, 1000);
 window.addEventListener("focus", () => {
   captureBillDraft(false);
   if (state && !$(".drawer")) refresh({ preserveBill: true }).catch((e) => notify(e.message));
