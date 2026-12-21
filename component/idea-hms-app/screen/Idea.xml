@@ -76,7 +76,7 @@
       ec.web.response.setHeader('Cache-Control','no-store')
       if (!ec.user.userId) { ec.web.response.setStatus(401); ec.web.sendJsonResponse(groovy.json.JsonOutput.toJson([ok:false,error:'Please sign in.'])); return }
       try {
-        def out=ec.service.sync().name('idea.ClinicServices.get#State').call()
+        def out=ec.service.sync().name('idea.ClinicServices.get#State').parameters([queueRecordDate:ec.web.requestParameters.queueRecordDate]).call()
         if (ec.message.hasError() || !out?.result) throw new IllegalArgumentException('Clinic access unavailable')
         ec.message.clearAll()
         ec.web.sendJsonResponse(out.result)

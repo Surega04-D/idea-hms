@@ -21,6 +21,12 @@ Open Patients and search by name, phone or patient ID before registering. Select
 
 One patient record is reused for every future visit. Edit demographic details from Patient details. Clinical information belongs to the visit record.
 
+## Reception queue
+
+Open Queue → Add patient. Choose an existing patient or Register new patient, then Give token. The patient joins the end of today's queue; token numbers restart each day.
+
+Call next displays the next patient's token and name. When that patient finishes, choose Done, then Call next again. Queue registration uses the same full patient form as Patients. Arrival and call times are recorded automatically, and waiting duration updates live. Choose Walk-in or link today’s Appointment when adding an existing patient. Appointment check-in also gives a token automatically. Open Records to review daily walk-ins, appointment arrivals and completed visits, or choose an earlier date.
+
 ## Appointments
 
 In Clinic settings, the owner creates staff accounts and doctor availability. Configure each working weekday, opening time, closing time and slot length. Edit moves the original doctor/day when either is changed; an existing destination is rejected. Remove stops offering that working day for new bookings. Existing appointments remain available to review or reschedule.

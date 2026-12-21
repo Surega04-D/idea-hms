@@ -2250,3 +2250,30 @@ body:not(.auth-page) :is(.app-shell, .drawer) :is(strong, b) {
     transition: none;
   }
 }
+
+/* Reception queue: use the existing clinic type and spacing. */
+.queue-current-patient {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 20px;
+}
+.queue-current-patient > .row {
+  margin-left: auto;
+}
+.queue-token {
+  font-size: 2rem;
+  line-height: 1;
+  color: var(--accent, #2f6f94);
+  font-variant-numeric: tabular-nums;
+}
+[data-queue-wait] {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.queue-current-patient > div {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}

@@ -134,6 +134,7 @@ test.afterAll(async () => {
   if (administrator) await administrator.context.dispose();
   // Exact generated clinic/user IDs only; no real clinic records are removed.
   for (const table of [
+    "queue_entry",
     "visit_amendment",
     "allocation",
     "refund",

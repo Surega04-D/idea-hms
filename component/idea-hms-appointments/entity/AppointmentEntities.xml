@@ -20,4 +20,19 @@
     <field name="closesAt" type="text-short"/>
     <field name="slotMinutes" type="number-integer"/>
   </entity>
+  <entity entity-name="QueueEntry" package="idea.hms">
+    <field name="queueEntryId" type="id" is-pk="true"/>
+    <field name="organizationPartyId" type="id"/>
+    <field name="patientId" type="id"/>
+    <field name="queueDate" type="date"/>
+    <field name="arrivalType" type="text-short"/>
+    <field name="appointmentId" type="id"/>
+    <field name="tokenNumber" type="number-integer"/>
+    <field name="status" type="text-short" default="'Waiting'"/>
+    <field name="arrivedAt" type="date-time"/>
+    <field name="calledAt" type="date-time"/>
+    <field name="finishedAt" type="date-time"/>
+    <index name="IDEA_QUEUE_TOKEN" unique="true"><index-field name="organizationPartyId"/><index-field name="queueDate"/><index-field name="tokenNumber"/></index>
+    <index name="IDEA_QUEUE_DAY"><index-field name="organizationPartyId"/><index-field name="queueDate"/><index-field name="status"/></index>
+  </entity>
 </entities>
