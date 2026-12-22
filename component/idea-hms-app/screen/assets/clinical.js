@@ -76,7 +76,7 @@ export function createClinicalWorkflow(b) {
     const service=[...(b.state.services||[]),...(b.state.medicines||[])].find(s=>s.serviceId===item.serviceId);
     if(!service || service.active!=='Y')throw new Error('A prescribed item is archived. Ask the clinician to review the catalogue before billing.');
     if(service.name!==(item.name||item.medicineName) || service.unit!==item.unit)throw new Error('The catalogue name or unit changed after this visit. Ask the clinician to review the item.');
-    return {sourceRowId:item.sourceRowId||item.rowId,sourceRowKind:item.sourceRowKind||'medicine',serviceId:service.serviceId,description:service.name,unit:service.unit,quantity:String(item.quantity),unitPrice:String(service.unitPrice),catalogueUnitPrice:service.unitPrice};
+    return {sourceRowId:item.sourceRowId||item.rowId,sourceRowKind:item.sourceRowKind||'medicine',serviceId:service.serviceId,description:service.name,unit:service.unit,quantity:String(item.quantity),unitPrice:service.unitPrice==null?'':String(service.unitPrice),catalogueUnitPrice:service.unitPrice??''};
   }
   function billOnlyHistory(patientId) {
     const bills=(b.state.invoices||[]).filter(invoice=>invoice.patientId===patientId && !invoice.visitId && invoice.status!=='Cancelled');

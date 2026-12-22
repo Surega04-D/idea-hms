@@ -4,7 +4,7 @@
 
 1. Add clinicians and their working hours in Clinic settings.
 2. Choose **In-house pharmacy**: No for prescription only, Yes when medicines are supplied at the clinic. New clinics start with No; existing clinics retain medicine billing.
-3. Save treatment names, units and rates in Treatments. Save medicine names and strengths/details in Medicines. For an in-house pharmacy, enter actual opening quantities with batch number and expiry, then add stock as new batches arrive.
+3. Save treatment names, units and rates in Treatments. Save medicine names, units and optional strengths/details in Medicines. Medicine prices are optional for prescriptions: for example, save Paracetamol as a tablet, then enter quantity 3 in the visit prescription. With no in-house pharmacy, price and stock fields are hidden. If supplying an unpriced medicine at the clinic, enter its selling price on the bill or save a price in Medicines before billing. For an in-house pharmacy, enter actual opening quantities with batch number and expiry, then add stock as new batches arrive.
 
 ## Each patient
 

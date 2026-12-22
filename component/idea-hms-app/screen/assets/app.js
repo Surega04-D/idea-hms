@@ -1,4 +1,4 @@
-import { createClinicalWorkflow } from "./clinical.js?v=0.2.0-care-link1";
+import { createClinicalWorkflow } from "./clinical.js?v=0.2.0-rx-price1";
 // idea HMS: a small Moqui-backed clinic workspace. All records come from the server.
 import "./loading.js?v=0.2.0-r1";
 import { createAuthViews } from "./auth-ui.js?v=0.2.0-workflow-repairs1";
@@ -989,11 +989,11 @@ function cataloguePage(kind = "service") {
   const rows = records
     .map(
       (record) =>
-        `<tr><td><strong>${esc(record.name)}</strong>${medicine ? `<div class="muted small">${esc(record.unit || "tablet")}</div>` : ""}${record.description ? `<p class="muted small">${esc(record.description)}</p>` : ""}</td>${medicine ? "" : `<td>${esc(record.unit || "procedure")}</td>`}${!medicine || stockMode ? `<td class="right mono">${money(record.unitPrice)}</td>` : ""}${stockMode ? `<td class="right"><button type="button" class="text-btn" data-action="medicine-stock" data-id="${esc(record.serviceId)}" aria-label="Stock">${esc(Number(record.availableStock || 0))} ${esc(record.unit)}</button>${Number(record.expiredStock) > 0 ? `<div class="small">${esc(Number(record.expiredStock))} expired</div>` : ""}</td>` : ""}<td>${pill(record.active === "Y" ? "Active" : "Archived")}</td>${manage ? `<td class="right"><div class="row justify-end">${medicine && clinical.pharmacy() && record.active === "Y" ? button("Add stock", "medicine-stock-add", record.serviceId, "small") : ""}${button("Edit", medicine ? "medicine-edit" : "service-edit", record.serviceId, "small ghost", "edit")}${button(record.active === "Y" ? "Archive" : "Reactivate", medicine ? "medicine-status" : "service-status", record.serviceId, "small ghost")}</div></td>` : ""}</tr>`,
+        `<tr><td><strong>${esc(record.name)}</strong>${medicine ? `<div class="muted small">${esc(record.unit || "tablet")}</div>` : ""}${record.description ? `<p class="muted small">${esc(record.description)}</p>` : ""}</td>${medicine ? "" : `<td>${esc(record.unit || "procedure")}</td>`}${!medicine || stockMode ? `<td class="right mono">${medicine && record.unitPrice==null ? '<span class="muted small">Price not set</span>' : money(record.unitPrice)}</td>` : ""}${stockMode ? `<td class="right"><button type="button" class="text-btn" data-action="medicine-stock" data-id="${esc(record.serviceId)}" aria-label="Stock">${esc(Number(record.availableStock || 0))} ${esc(record.unit)}</button>${Number(record.expiredStock) > 0 ? `<div class="small">${esc(Number(record.expiredStock))} expired</div>` : ""}</td>` : ""}<td>${pill(record.active === "Y" ? "Active" : "Archived")}</td>${manage ? `<td class="right"><div class="row justify-end">${medicine && clinical.pharmacy() && record.active === "Y" ? button("Add stock", "medicine-stock-add", record.serviceId, "small") : ""}${button("Edit", medicine ? "medicine-edit" : "service-edit", record.serviceId, "small ghost", "edit")}${button(record.active === "Y" ? "Archive" : "Reactivate", medicine ? "medicine-status" : "service-status", record.serviceId, "small ghost")}</div></td>` : ""}</tr>`,
     )
     .join("");
   layout(
-    `${heading(medicine ? "Medicines" : "Treatments", medicine ? (stockMode?"Manage medicines, stock, batches and expiry dates.":"Save medicines for prescriptions. No stock or medicine charges.") : "Add treatments and services, choose their units and set billing rates.")}<section class="card catalogue-card" id="${module}-prices"><div class="card-head"><h2>${medicine ? "Medicine list" : "Treatment list"}</h2>${manage ? button(`Add ${noun}`, medicine ? "medicine-new" : "service-new", "", "small primary", "plus") : ""}</div>${records.length ? `<div class="table-wrap"><table><thead><tr><th>${medicine ? "Medicine" : "Treatment"}</th>${medicine ? "" : "<th>Unit</th>"}${!medicine || stockMode ? '<th class="right">Rate (₹)</th>' : ""}${stockMode ? '<th class="right">Available stock</th>' : ""}<th>Status</th>${manage ? '<th class="right">Actions</th>' : ""}</tr></thead><tbody>${rows}</tbody></table></div>` : empty(`No ${medicine ? "medicines" : "treatments"} added`, manage ? `Add a ${noun} name, unit and rate once, then select it when creating a bill.` : `Ask your clinic owner to add ${medicine ? "medicines" : "treatments"} or give you Manage access.`, manage ? button(`Add first ${noun}`, medicine ? "medicine-new" : "service-new", "", "primary", "plus") : "", medicine ? "medicine" : "clinic")}<div class="table-footer"><span>${records.length} ${medicine ? "medicine" : "treatment"}${records.length === 1 ? "" : "s"}</span><span>${medicine ? (stockMode?"Expired batches are excluded. Issued bills reduce stock; cancellations return it.":"Prescription list only. Enable the in-house pharmacy in Clinic settings to supply medicines.") : "Changes apply to new bills. Existing bills retain their saved units and prices."}</span></div></section>`,
+    `${heading(medicine ? "Medicines" : "Treatments", medicine ? (stockMode?"Manage medicines, stock, batches and expiry dates.":"Save medicines for prescriptions. No stock or medicine charges.") : "Add treatments and services, choose their units and set billing rates.")}<section class="card catalogue-card" id="${module}-prices"><div class="card-head"><h2>${medicine ? "Medicine list" : "Treatment list"}</h2>${manage ? button(`Add ${noun}`, medicine ? "medicine-new" : "service-new", "", "small primary", "plus") : ""}</div>${records.length ? `<div class="table-wrap"><table><thead><tr><th>${medicine ? "Medicine" : "Treatment"}</th>${medicine ? "" : "<th>Unit</th>"}${!medicine || stockMode ? '<th class="right">Rate (₹)</th>' : ""}${stockMode ? '<th class="right">Available stock</th>' : ""}<th>Status</th>${manage ? '<th class="right">Actions</th>' : ""}</tr></thead><tbody>${rows}</tbody></table></div>` : empty(`No ${medicine ? "medicines" : "treatments"} added`, manage ? (medicine ? "Add medicine names and units for prescriptions. A selling price is optional." : `Add a ${noun} name, unit and rate once, then select it when creating a bill.`) : `Ask your clinic owner to add ${medicine ? "medicines" : "treatments"} or give you Manage access.`, manage ? button(`Add first ${noun}`, medicine ? "medicine-new" : "service-new", "", "primary", "plus") : "", medicine ? "medicine" : "clinic")}<div class="table-footer"><span>${records.length} ${medicine ? "medicine" : "treatment"}${records.length === 1 ? "" : "s"}</span><span>${medicine ? (stockMode?"Expired batches are excluded. Issued bills reduce stock; cancellations return it.":"Prescription list only. Enable the in-house pharmacy in Clinic settings to supply medicines.") : "Changes apply to new bills. Existing bills retain their saved units and prices."}</span></div></section>`,
     medicine ? "medicines" : "treatments",
   );
 }
@@ -1078,9 +1078,9 @@ function serviceForm(id = "", kind = "service") {
   simpleAction(
     service ? `Edit ${noun}` : `Add ${noun}`,
     medicine
-      ? "Set the medicine name, billing unit and rate."
+      ? "Save the medicine name and unit for prescriptions. Price is optional."
       : "Set the treatment name, billing unit and rate.",
-    `<div class="form-stack">${field(medicine ? "Medicine name" : "Treatment name", "name", service?.name || "", "text", 'required maxlength="200"')}${area(medicine ? "Strength / details · optional" : "Description · optional", "description", service?.description || "", 'maxlength="2000"')}${medicine && service?.hasStockHistory ? `${field("Unit", "unit", service.unit, "text", "readonly")}<p class="muted small">The unit is fixed after stock is entered. Add a separate medicine to use another unit.</p>` : select("Unit", "unit", serviceUnitOptions(service?.unit), service?.unit || defaultUnit, "required")}${medicine && !clinical.pharmacy() ? `<input type="hidden" name="unitPrice" value="${esc(service?.unitPrice || 0)}"><p class="muted small">Prescription list only. Enable the in-house pharmacy in Clinic settings to manage prices and stock.</p>` : field("Rate per unit (₹)", "unitPrice", service ? Number(service.unitPrice) : "", "number", 'required min="0" max="99999999" step="0.01"')}${select(
+    `<div class="form-stack">${field(medicine ? "Medicine name" : "Treatment name", "name", service?.name || "", "text", 'required maxlength="200"')}${area(medicine ? "Strength / details · optional" : "Description · optional", "description", service?.description || "", 'maxlength="2000"')}${medicine && service?.hasStockHistory ? `${field("Unit", "unit", service.unit, "text", "readonly")}<p class="muted small">The unit is fixed after stock is entered. Add a separate medicine to use another unit.</p>` : select("Unit", "unit", serviceUnitOptions(service?.unit), service?.unit || defaultUnit, "required")}${medicine && !clinical.pharmacy() ? `<p class="muted small">Prescription list only. No price or stock is required.</p>` : `${field("Rate per unit (₹)", "unitPrice", service?.unitPrice==null ? "" : Number(service.unitPrice), "number", `${medicine ? "" : "required "}min="0" max="99999999" step="0.01"`)}${medicine ? '<p class="muted small">Price is optional for prescriptions. Leave it blank if unknown; enter the selling price when billing medicine supplied here.</p>' : ""}`}${select(
       "Status",
       "active",
       [
@@ -1088,7 +1088,7 @@ function serviceForm(id = "", kind = "service") {
         ["N", "Archived"],
       ],
       service?.active || "Y",
-    )}${medicine && !service && clinical.pharmacy() ? `<fieldset class="module-access"><legend>Opening stock</legend><div class="form-stack">${field("Opening stock", "openingStock", "0", "number", 'required min="0" max="99999999" step="0.01"')}${field("Batch number", "batchNumber", "", "text", 'maxlength="60"')}${field("Expiry date", "expiryDate", "", "date")}<p class="muted small">Enter the quantity already available in the selected unit. Batch number and expiry are required when opening stock is greater than zero. Add further batches with Add stock.</p></div></fieldset>` : ""}<div class="info-box">Only active items can be added to new bills. Updating or archiving an item leaves existing bills unchanged.</div></div>`,
+    )}${medicine && !service && clinical.pharmacy() ? `<fieldset class="module-access"><legend>Opening stock</legend><div class="form-stack">${field("Opening stock", "openingStock", "0", "number", 'required min="0" max="99999999" step="0.01"')}${field("Batch number", "batchNumber", "", "text", 'maxlength="60"')}${field("Expiry date", "expiryDate", "", "date")}<p class="muted small">Enter the quantity already available in the selected unit. Batch number and expiry are required when opening stock is greater than zero. Add further batches with Add stock.</p></div></fieldset>` : ""}<div class="info-box">${medicine ? "Active medicines can be selected in prescriptions without a price. Saved bills retain their original prices." : "Only active items can be added to new bills. Updating or archiving an item leaves existing bills unchanged."}</div></div>`,
     service ? `Save ${noun}` : `Add ${noun}`,
     medicine ? "medicine.save" : "service.save",
     service ? { serviceId: id } : {},
@@ -1856,7 +1856,7 @@ function addLine(prefill = null) {
       .filter((item) => (item.catalogueType || "service") === kind)
       .map(
         (item) =>
-          `<option value="${esc(item.serviceId)}">${esc(item.name)} · ${esc(money(item.unitPrice))}/${esc(item.unit || (kind === "medicine" ? "tablet" : "procedure"))}${kind === "medicine" ? ` · ${esc(Number(item.availableStock || 0))} available` : ""}</option>`,
+          `<option value="${esc(item.serviceId)}">${esc(item.name)} · ${esc(kind==="medicine" && item.unitPrice==null ? "Price not set" : money(item.unitPrice))}/${esc(item.unit || (kind === "medicine" ? "tablet" : "procedure"))}${kind === "medicine" ? ` · ${esc(Number(item.availableStock || 0))} available` : ""}</option>`,
       )
       .join("");
   $("#bill-lines").insertAdjacentHTML(
@@ -1878,13 +1878,13 @@ function addLine(prefill = null) {
       price = $("[name=unitPrice]", row);
     description.readOnly = Boolean(service);
     price.readOnly = false;
-    if (service) row.dataset.catalogueUnitPrice = String(service.unitPrice);
+    if (service) row.dataset.catalogueUnitPrice = String(service.unitPrice ?? "");
     else delete row.dataset.catalogueUnitPrice;
     $("[name=unit]", row).readOnly = Boolean(service);
     $("[name=unit]", row).value =
       service?.unit || (service ? "procedure" : "item");
     description.value = service?.name || "";
-    price.value = service ? Number(service.unitPrice) : "";
+    price.value = service?.unitPrice==null ? "" : Number(service.unitPrice);
     price.title = service
       ? "Change the rate for this bill. The saved treatment or medicine price stays unchanged."
       : "";
@@ -1911,7 +1911,7 @@ function addLine(prefill = null) {
       const quoted =
         prefill.catalogueUnitPrice ??
         options.find((item) => item.serviceId === prefill.serviceId)?.unitPrice;
-      if (quoted !== undefined) row.dataset.catalogueUnitPrice = String(quoted);
+      if (quoted !== undefined) row.dataset.catalogueUnitPrice = String(quoted ?? "");
     }
   }
 }

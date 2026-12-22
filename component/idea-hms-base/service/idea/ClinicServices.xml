@@ -339,7 +339,11 @@
               // Names/units stay authoritative; Billing Manage may override this bill's rate.
               // A quoted master rate distinguishes an intentional override from a stale quote.
               catalogueUnitPrice=service.unitPrice
-              if (line.catalogueUnitPrice != null) {
+              if (service.catalogueType=='medicine' && catalogueUnitPrice==null) {
+                if (line.catalogueUnitPrice!=null && line.catalogueUnitPrice.toString().trim()) fail('The saved item price changed. Reselect the item and review its rate before saving.')
+                if (line.unitPrice==null || !line.unitPrice.toString().trim()) fail('Enter a selling price for this medicine on the bill, or save its price in Medicines.')
+                price=money(line.unitPrice)
+              } else if (line.catalogueUnitPrice != null) {
                 if (money(line.catalogueUnitPrice) != catalogueUnitPrice) fail('The saved item price changed. Reselect the item and review its rate before saving.')
                 price=line.unitPrice != null ? money(line.unitPrice) : catalogueUnitPrice
               } else {
@@ -686,7 +690,9 @@
           if (!(active in ['Y','N'])) fail('Choose Active or Archived for the item status.')
           String unit=payload.containsKey('unit') ? text('unit',30,true) : (service?.unit ?: (catalogueType == 'medicine' ? 'tablet' : 'procedure'))
           if (catalogueType == 'medicine' && service && unit != service.unit && query('MedicineBatch').condition('serviceId',service.serviceId).list()) fail('The unit cannot change after stock is entered. Create a separate medicine for another unit.')
-          def fields=[catalogueType:catalogueType,name:name,nameKey:nameKey,unit:unit,description:text('description',2000),unitPrice:money(payload.unitPrice),active:active,updatedAt:now]
+          def price=catalogueType=='medicine' && !payload.containsKey('unitPrice') ? service?.unitPrice : null
+          if (catalogueType!='medicine' || (payload.unitPrice!=null && payload.unitPrice.toString().trim())) price=money(payload.unitPrice)
+          def fields=[catalogueType:catalogueType,name:name,nameKey:nameKey,unit:unit,description:text('description',2000),unitPrice:price,active:active,updatedAt:now]
           if (service) { service.setAll(fields).update(); target=service.serviceId }
           else { target=id(); create('ServiceDefinition',fields+[serviceId:target,createdAt:now]) }
           if (catalogueType == 'medicine') {
