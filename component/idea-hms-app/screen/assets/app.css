@@ -2308,7 +2308,14 @@ body:not(.auth-page) :is(.app-shell, .drawer) :is(strong, b) {
 
 .bill-treatment-care{grid-column:1/-1;display:grid;grid-template-columns:minmax(110px,180px) minmax(0,1fr);gap:12px;padding-top:12px;border-top:1px solid var(--line)}
 .bill-treatment-care[hidden],.bill-saved-prescription[hidden]{display:none}
-.bill-rx-fields{display:grid;grid-template-columns:minmax(0,1fr) 90px 120px auto;gap:12px;align-items:end}
+.bill-rx-fields{display:grid;grid-template-columns:minmax(0,1fr) 90px auto;gap:12px;align-items:end}
+.bill-rx-directions{display:grid;grid-template-columns:1fr 1fr;gap:12px}
 .bill-rx-row label{min-width:0}.bill-rx-row{margin:0}.bill-rx-supply:empty{display:none}
 .bill-saved-prescription summary{cursor:pointer;color:var(--muted);font-size:13px;margin-bottom:10px}
-@media(max-width:600px){.bill-treatment-care{grid-template-columns:1fr}.bill-rx-fields{grid-template-columns:minmax(0,1fr) 75px}.bill-rx-fields>label:first-child{grid-column:1/-1}.bill-rx-fields>.btn{justify-self:end}.bill-rx-row{padding:12px}}
+@media(max-width:600px){.bill-treatment-care{grid-template-columns:1fr}.bill-rx-fields{grid-template-columns:minmax(0,1fr) 75px}.bill-rx-fields>label:first-child{grid-column:1/-1}.bill-rx-fields>.btn{justify-self:end}.bill-rx-row{padding:12px}.bill-rx-directions{grid-template-columns:1fr}}
+
+.care-history-tabs{display:flex;flex-wrap:wrap;gap:6px;padding:0 20px;border-bottom:1px solid var(--line)}
+.care-history-tabs .tab{background:transparent;border:0;border-bottom:3px solid transparent;cursor:pointer;font:inherit;padding:14px 12px}
+.care-history-tabs .tab.active{border-bottom-color:var(--brand-strong);color:var(--brand-strong)}
+
+.patient-care-history [role="tabpanel"][hidden]{display:none}

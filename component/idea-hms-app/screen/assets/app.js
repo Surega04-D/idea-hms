@@ -1,4 +1,4 @@
-import { createClinicalWorkflow } from "./clinical.js?v=0.2.0-common-care1";
+import { createClinicalWorkflow } from "./clinical.js?v=0.2.0-rx-directions1";
 // idea HMS: a small Moqui-backed clinic workspace. All records come from the server.
 import "./loading.js?v=0.2.0-r1";
 import { createAuthViews } from "./auth-ui.js?v=0.2.0-workflow-repairs1";
@@ -157,6 +157,7 @@ let queueRecordsDate = "";
 let busy = 0;
 let toastTimer;
 let patientQuery = "";
+let careHistoryView = {patientId:null,tab:"visits"};
 let appointmentDate = localDate();
 let appointmentStatus = "";
 let appointmentDoctor = "";
@@ -872,7 +873,12 @@ function patientCareHistory(id, visits) {
   const files=(state.attachments || []).filter(file=>file.patientId===id);
   const care=(state.billCareRecords||[]).filter(r=>r.patientId===id);
   const records=[...visits,...care].sort((a,b)=>toDate(b.recordedAt||b.startedAt)-toDate(a.recordedAt||a.startedAt));
-  return `<section class="card patient-care-history mt"><div class="card-head"><div><h2>Care history</h2><p class="muted small">${records.length} care records · ${files.length} reports / images</p></div>${canManage("clinical") ? button("Record visit", "clinical-patient-start", id, "small primary", "plus") : ""}</div>${records.length ? `<div class="timeline care-timeline">${records.map(r=>r.visitId?visitCard(r):clinical.billingHistoryCard(r)).join("")}</div>` : `<div class="card-body muted">No care notes recorded yet. Add consultation or treatment notes while billing to save them here automatically.</div>`}${clinical.billOnlyHistory(id)}</section>`;
+  const prescriptions=records.filter(r=>{try{return JSON.parse(r.medicationsJson||'[]').length>0||r.prescription;}catch{return Boolean(r.prescription);}});
+  if(careHistoryView.patientId!==id)careHistoryView={patientId:id,tab:'visits'};
+  const tabs=[['visits','Visits & treatments',records.length],['prescriptions','Prescriptions',prescriptions.length],['files','Reports & images',files.length]];
+  const pane=(key,content)=>`<div id="care-${key}" role="tabpanel" aria-labelledby="care-tab-${key}" ${careHistoryView.tab===key?'':'hidden'}>${content}</div>`;
+  const visitsBody=records.length?`<div class="timeline care-timeline">${records.map(r=>r.visitId?visitCard(r):clinical.billingHistoryCard(r)).join('')}</div>`:'<div class="card-body muted">No care notes recorded yet. Add consultation or treatment notes while billing to save them here automatically.</div>';
+  return `<section class="card patient-care-history mt"><div class="card-head"><div><h2>Care history</h2><p class="muted small">${records.length} care ${records.length===1?'record':'records'} · ${files.length} reports / images</p></div>${canManage('clinical')?button('Record visit','clinical-patient-start',id,'small primary','plus'):''}</div><div class="care-history-tabs" role="tablist" aria-label="Patient care history">${tabs.map(([key,label,count])=>`<button type="button" role="tab" id="care-tab-${key}" aria-controls="care-${key}" aria-label="${label}" aria-selected="${careHistoryView.tab===key}" class="tab ${careHistoryView.tab===key?'active':''}" data-action="patient-care-tab" data-id="${key}">${label} <span class="muted small">(${count})</span></button>`).join('')}</div>${pane('visits',visitsBody+clinical.billOnlyHistory(id))}${pane('prescriptions',prescriptions.length?`<div class="timeline">${prescriptions.map(clinical.prescriptionHistoryCard).join('')}</div>`:'<div class="card-body muted">No prescriptions recorded for this patient.</div>')}${pane('files',`<div class="timeline">${clinical.filesHistory(id)}</div>`)}</section>`;
 }
 function patientPage(id, tab = "profile") {
   const p = patient(id);
@@ -940,7 +946,7 @@ function visitCard(v) {
       (a) =>
         `<div class="amendment"><strong>Amendment · ${esc(stamp(a.createdAt))}</strong><br>${esc(a.note)}<br><span class="muted small">${esc(memberName(a.userId))}</span></div>`,
     )
-    .join("")}${clinical.visitDetails(v,canEdit)}</article>`;
+    .join("")}${clinical.visitDetails(v,canEdit,false)}</article>`;
 }
 function ledger(id) {
   const rows = [
@@ -2118,6 +2124,13 @@ function scheduleForm(key = "") {
     s ? { originalDoctorUserId: s.doctorUserId, originalWeekday: Number(s.weekday) } : {},
   );
 }
+document.addEventListener("keydown", (event) => {
+  const tab=event.target.closest?.('[data-action="patient-care-tab"]');
+  if(!tab||!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;
+  event.preventDefault();const choices=['visits','prescriptions','files'],index=choices.indexOf(tab.dataset.id);
+  const next=event.key==='Home'?0:event.key==='End'?2:(index+(event.key==='ArrowRight'?1:2))%3;
+  careHistoryView.tab=choices[next];render();document.getElementById('care-tab-'+choices[next])?.focus();
+});
 document.addEventListener("click", async (event) => {
   const navLink = event.target.closest(".sidebar .nav-link,.sidebar .brand");
   if (
@@ -2303,6 +2316,11 @@ document.addEventListener("click", async (event) => {
         const token=(state.queue||[]).find(e=>e.appointmentId===id&&e.status==="Called");
         const out = await mutate("visit.start", { appointmentId: id, ...(token?{queueEntryId:token.queueEntryId}:{}) });
         visitForm(out.id);
+        break;
+      }
+      case "patient-care-tab": {
+        if(!['visits','prescriptions','files'].includes(id))break;
+        const y=window.scrollY;careHistoryView.tab=id;render();window.scrollTo(0,y);
         break;
       }
       case "visit-edit":

@@ -33,10 +33,13 @@
           if (service && (service.catalogueType ?: 'service') != (medicine ? 'medicine' : 'service')) fail('Choose an item from the correct catalogue.')
           String name=service ? service.name : text(row,medicine?'medicineName':'name',200)
           if (!name) fail(medicine?'Enter a medicine name.':'Enter a treatment name.')
-          def result=[rowId:rowId,serviceId:service?.serviceId,quantity:qty(row.quantity),unit:service?.unit ?: (text(row,'unit',30) ?: (medicine?'tablet':'procedure'))]
+          def result=[rowId:rowId,serviceId:service?.serviceId,quantity:qty(row.quantity),unit:service?.unit ?: (text(row,'unit',30) ?: (medicine?'item':'procedure'))]
           if (medicine) {
-            result+=[medicineName:name,strength:text(row,'strength',200),dose:text(row,'dose',200),frequency:text(row,'frequency',200),duration:text(row,'duration',200),instructions:text(row,'instructions',1000)]
-            if (payload.complete==true && (!result.dose || !result.frequency || !result.duration)) fail('Add dose, timing and duration for each prescribed medicine.')
+            if(row.asNeededFor!=null && !(row.asNeededFor instanceof String))fail('Check the when-needed instructions.')
+            String mealTiming=text(row,'mealTiming',30)
+            if(!(mealTiming in ['', 'Before food','After food','With food']))fail('Choose before food, after food, with food or leave food timing blank.')
+            result+=[medicineName:name,mealTiming:mealTiming,asNeededFor:text(row,'asNeededFor',200),strength:text(row,'strength',200),dose:text(row,'dose',200),frequency:text(row,'frequency',200),duration:text(row,'duration',200),instructions:text(row,'instructions',1000)]
+            if (payload.complete==true && (!result.dose || (!result.frequency && !result.asNeededFor) || !result.duration)) fail('Add dose, timing or a when-needed condition, and duration for each prescribed medicine.')
           } else {
             if (row.billable!=null && !(row.billable instanceof Boolean)) fail('Choose whether to add a treatment to the bill.')
             result+=[name:name,tooth:text(row,'tooth',30),workDone:text(row,'workDone',5000),nextStep:text(row,'nextStep',2000),billable:service && row.billable!=false]
@@ -67,7 +70,7 @@
       if ((request || structured) && visit.status!='Completed') fail('Finish the consultation before billing it.')
       def parse={ value -> value ? new groovy.json.JsonSlurper().parseText(value) : [] }
       def treatments=parse(visit.treatmentsJson).findAll { it.billable==true && it.serviceId }.collect { [sourceRowId:it.rowId,sourceRowKind:'treatment',serviceId:it.serviceId,quantity:it.quantity,name:it.name,unit:it.unit] }
-      def medications=parse(visit.medicationsJson).collect { it.subMap(['rowId','serviceId','medicineName','strength','dose','frequency','duration','instructions','quantity','unit']) }
+      def medications=parse(visit.medicationsJson).collect { it.subMap(['rowId','serviceId','medicineName','strength','dose','frequency','duration','instructions','mealTiming','asNeededFor','quantity','unit']) }
       def doctor=find('Membership').condition('userId',visit.doctorUserId).one()
       if (doctor && doctor.organizationPartyId!=org) fail('Doctor not found in your clinic.')
       def prescription=visit.status=='Completed' && medications ? [doctorName:doctor?.displayName ?: 'Clinician',date:visit.completedAt,medicines:medications] : null
