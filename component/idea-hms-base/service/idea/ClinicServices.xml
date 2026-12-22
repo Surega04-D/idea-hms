@@ -263,12 +263,12 @@
         def note=[date:nextDate.toString(),time:slot,doctorUserId:doctorId,doctorName:'',reason:reason,booked:false]
         if (doctorId) {
           def doctor=get('Membership','userId',doctorId)
-          if (doctor.active != 'Y' || !(doctor.role in ['OWNER','DOCTOR'])) fail('Select an active dentist for the next appointment.')
+          if (doctor.active != 'Y' || !(doctor.role in ['OWNER','DOCTOR'])) fail('Select an active doctor for the next appointment.')
           note.doctorName=doctor.displayName
         }
         if (!slot) return [note:note]
         if (!member.permissions.contains('appointments.manage')) fail('Appointment Manage access is required to book the next visit.')
-        if (!doctorId || !(slot ==~ /[0-9]{2}:[0-9]{2}/)) fail('Select a dentist and available time for the next appointment.')
+        if (!doctorId || !(slot ==~ /[0-9]{2}:[0-9]{2}/)) fail('Select a doctor and available time for the next appointment.')
         def fields=appointmentFields(patientId,doctorId,nextDate.toString()+'T'+slot)
         note.booked=true
         [note:note,fields:fields+[reason:reason ?: 'Follow-up',followUpDate:java.sql.Date.valueOf(nextDate)]]

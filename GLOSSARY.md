@@ -9,7 +9,7 @@ The patient's financial record of charged items and payments. An unfinished **Bi
 _Avoid_: Care record
 
 **Care record**:
-A dated record of treatment, tooth, work done and any **Prescription** entered by a clinician. Care entered during billing becomes part of the patient's history when the **Bill** is saved and issued.
+A dated record of a consultation or treatment, care notes, an optional area / site and any **Prescription** entered by a clinician. Care entered during billing becomes part of the patient's history when the **Bill** is saved and issued.
 _Avoid_: Payment record
 
 **Prescription**:

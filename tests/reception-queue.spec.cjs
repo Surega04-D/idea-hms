@@ -161,6 +161,10 @@ test("reception registers a patient, gives a token and calls the next patient",a
   await page.getByRole("button",{name:"Call next",exact:true}).click();
   await expect(page.locator("#queue-current")).toContainText("QA queue walk-in");
   expect((await entry(item.queueEntryId)).calledAt).toBeTruthy();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.getByRole("button",{name:/^(Start visit|Open visit)$/})).toHaveCount(0);
+  expect((await clinic.api.state()).visits).toEqual([]);
+  await page.screenshot({path:".local/reception-queue-called.png",animations:"disabled",fullPage:true});
   await page.getByRole("button",{name:"Done",exact:true}).click();
   await expect(page.getByRole("button",{name:"Done",exact:true})).toHaveCount(0);
   expect((await entry(item.queueEntryId)).status).toBe("Completed");
@@ -176,6 +180,20 @@ test("reception registers a patient, gives a token and calls the next patient",a
   await page.setViewportSize({width:390,height:844});expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
   await page.screenshot({path:"output/qa/queue-mobile.png",animations:"disabled",fullPage:true});
   expect(errors).toEqual([]);
+});
+
+test("a receptionist calls and finishes patients without entering consultation details",async({page})=>{
+  const p=await createPatient("QA reception workflow patient"),id=ok(await clinic.api.action("queue.join",{patientId:p})).id;
+  const username=prefix+"-reception-only";ok(await clinic.api.action("staff.create",{username,password,displayName:"QA receptionist",role:"RECEPTION"}));
+  const reception=await client(username),before=(await clinic.api.state()).visits.length;
+  await page.context().addCookies((await reception.context.storageState()).cookies);await page.goto(`${baseURL}/#/queue`);await page.reload();
+  await page.getByRole("button",{name:"Call next",exact:true}).click();await expect(page.locator("#queue-current")).toContainText("QA reception workflow patient");
+  await expect(page.getByRole("dialog")).toHaveCount(0);await expect(page.getByRole("button",{name:/^(Start visit|Open visit)$/})).toHaveCount(0);
+  await expect(page.getByLabel("Presenting complaints")).toHaveCount(0);await expect(page.getByLabel("Diagnosis",{exact:true})).toHaveCount(0);
+  expect((await clinic.api.state()).visits).toHaveLength(before);expect((await entry(id)).status).toBe("Called");
+  await page.screenshot({path:".local/reception-only-queue.png",animations:"disabled",fullPage:true});
+  await page.getByRole("button",{name:"Done",exact:true}).click();await expect(page.locator("#queue-current")).not.toContainText("QA reception workflow patient");
+  expect((await entry(id)).status).toBe("Completed");expect((await clinic.api.state()).visits).toHaveLength(before);
 });
 
 test("one clinic queue uses arrival order and serializes simultaneous calls",async()=>{

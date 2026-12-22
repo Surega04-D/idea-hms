@@ -324,7 +324,7 @@ test("billing can note, book or reuse the next appointment atomically", async ({
     .getByLabel("Next appointment date", { exact: true })
     .fill(tomorrow);
   await page
-    .getByLabel("Next appointment dentist", { exact: true })
+    .getByLabel("Next appointment doctor", { exact: true })
     .selectOption(doctor);
   await expect(
     page

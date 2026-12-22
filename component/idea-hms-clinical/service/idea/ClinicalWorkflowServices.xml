@@ -176,10 +176,10 @@
           }catch(Exception ignored){fail('The image cannot be read. Export it again.')}
         } finally {reader?.dispose();stream?.close()}
       }
-      String name=(payload.fileName ?: 'X-ray').toString().replaceAll(/[\p{Cntrl}]/,'').trim()
+      String name=(payload.fileName ?: 'Clinical file').toString().replaceAll(/[\p{Cntrl}]/,'').trim()
       if(!name || name.length()>200)fail('Use a file name up to 200 characters.')
-      String tooth=(payload.tooth ?: '').toString().trim(),category=(payload.category ?: 'X-ray').toString()
-      if(tooth.length()>30 || !(category in ['X-ray','Before','After','Report']))fail('Check the file category and tooth/area.')
+      String tooth=(payload.tooth ?: '').toString().trim(),category=(payload.category ?: 'Report').toString()
+      if(tooth.length()>30 || !(category in ['Report','Image','X-ray','Before','After','Other']))fail('Check the file category and area/site.')
       attachmentId=UUID.randomUUID().toString()
       ec.entity.makeValue('idea.hms.ClinicalAttachment').setAll([attachmentId:attachmentId,organizationPartyId:org,patientId:visit.patientId,visitId:visit.visitId,fileName:name,contentType:mime,byteSize:bytes.length,tooth:tooth,category:category,archived:'N',createdAt:ec.user.nowTimestamp,createdBy:ec.user.userId]).create()
       ec.entity.makeValue('idea.hms.ClinicalAttachmentData').setAll([attachmentId:attachmentId,organizationPartyId:org,dataBase64:java.util.Base64.encoder.encodeToString(bytes)]).create()
