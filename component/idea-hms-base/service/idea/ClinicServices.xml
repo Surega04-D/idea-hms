@@ -601,20 +601,35 @@
         case 'visit.start': {
           def entry=payload.queueEntryId ? get('QueueEntry','queueEntryId',payload.queueEntryId) : null
           def appt=payload.appointmentId ? get('Appointment','appointmentId',payload.appointmentId) : entry?.appointmentId ? get('Appointment','appointmentId',entry.appointmentId) : null
+          def directPatient=payload.patientId ? get('Patient','patientId',payload.patientId) : null
+          if(directPatient && ((entry && entry.patientId!=directPatient.patientId) || (appt && appt.patientId!=directPatient.patientId)))fail('Choose a visit for this patient.')
+          if(directPatient && !entry && !appt){
+            def active=todayQueue().findAll { it.patientId==directPatient.patientId && it.status in ['Waiting','Called'] }
+            if(active.size()>1)fail('This patient has multiple active check-ins. Open the correct queue entry.')
+            entry=active ? active[0] : null
+            if(entry?.appointmentId)appt=get('Appointment','appointmentId',entry.appointmentId)
+          }
           if(!entry && appt){
             def matches=todayQueue().findAll { it.appointmentId==appt.appointmentId && it.patientId==appt.patientId && it.status in ['Waiting','Called'] }
             if(matches.size()>1)fail('This appointment has multiple active check-ins. Ask reception to resolve the queue.')
             entry=matches ? matches[0] : null
           }
-          if(!entry && !appt)fail('Choose a called patient or appointment.')
+          if(!entry && !appt && !directPatient)fail('Choose a patient, called token or appointment.')
           if(entry && (entry.queueDate!=today || !(entry.status in ['Waiting','Called'])))fail('Call this patient before starting the visit.')
           if(entry && appt && (entry.patientId!=appt.patientId || entry.appointmentId!=appt.appointmentId))fail('Choose the appointment linked to this queue token.')
           def existing=entry ? query('Visit').condition('queueEntryId',entry.queueEntryId).one() : null
           if(!existing && appt)existing=query('Visit').condition('appointmentId',appt.appointmentId).one()
-          String doctorId=appt?.doctorUserId ?: (role in ['DOCTOR','OWNER'] ? ec.user.userId : payload.doctorUserId)
+          if(role=='DOCTOR' && payload.doctorUserId && payload.doctorUserId!=ec.user.userId)fail('Only the treating doctor can start this consultation.')
+          String doctorId=appt?.doctorUserId ?: (role=='DOCTOR' ? ec.user.userId : payload.doctorUserId ?: (role=='OWNER' ? ec.user.userId : null))
           def doctor=get('Membership','userId',doctorId)
           if(doctor.active!='Y' || !(doctor.role in ['DOCTOR','OWNER']))fail('Select an active clinician.')
           if(role=='DOCTOR' && doctorId!=ec.user.userId)fail('Only the assigned doctor can start this consultation.')
+          if(!existing && directPatient){
+            def open=query('Visit').condition('patientId',directPatient.patientId).condition('doctorUserId',doctorId).condition('status','In progress').list().findAll { it.startedAt.toLocalDateTime().toLocalDate()==today.toLocalDate() }
+            if(open.size()>1)fail('This patient has multiple open consultations. Open the correct record from visit history.')
+            existing=open ? open[0] : null
+            if(existing?.queueEntryId && entry && existing.queueEntryId!=entry.queueEntryId)fail('Open the consultation linked to this queue token.')
+          }
           if(existing && existing.organizationPartyId!=org)fail('Visit not found in your clinic.')
           if(entry && (!existing || existing.status=='In progress') && entry.status=='Waiting'){
             def entries=todayQueue()
@@ -628,7 +643,7 @@
             target=existing.visitId;break
           }
           if(appt && (!(appt.status in ['Booked','Checked in']) || appt.startsAt.toLocalDateTime().toLocalDate()!=java.time.LocalDate.now()))fail('Start a booked consultation on its appointment date.')
-          def patient=get('Patient','patientId',entry?.patientId ?: appt.patientId)
+          def patient=get('Patient','patientId',entry?.patientId ?: appt?.patientId ?: directPatient.patientId)
           target=id();create('Visit',[visitId:target,patientId:patient.patientId,appointmentId:appt?.appointmentId,queueEntryId:entry?.queueEntryId,doctorUserId:doctorId,status:'In progress',revision:1,startedAt:now,healthSnapshotJson:patient.healthHistoryJson])
           if(appt){appt.status='In consultation';appt.update()}
           break

@@ -78,15 +78,59 @@ export function createClinicalWorkflow(b) {
     if(service.name!==(item.name||item.medicineName) || service.unit!==item.unit)throw new Error('The catalogue name or unit changed after this visit. Ask the clinician to review the item.');
     return {sourceRowId:item.sourceRowId||item.rowId,sourceRowKind:item.sourceRowKind||'medicine',serviceId:service.serviceId,description:service.name,unit:service.unit,quantity:String(item.quantity),unitPrice:String(service.unitPrice),catalogueUnitPrice:service.unitPrice};
   }
+  function billOnlyHistory(patientId) {
+    const bills=(b.state.invoices||[]).filter(invoice=>invoice.patientId===patientId && !invoice.visitId && invoice.status!=='Cancelled');
+    if(!bills.length)return '';
+    return `<details class="sop-section bill-only-care"><summary>Bills without visit notes (${bills.length})</summary><p class="muted small">These are billed items. Treatment details and X-rays need a clinician's visit record.</p>${bills.sort((a,c)=>String(c.createdAt).localeCompare(String(a.createdAt))).map(invoice=>`<div class="sop-note"><strong>${esc(b.day(invoice.issuedAt||invoice.createdAt))} · ${esc(invoice.invoiceNumber||'Draft bill')}</strong><p>${esc((b.state.lines||[]).filter(line=>line.invoiceId===invoice.invoiceId).map(line=>line.description).join(', '))}</p><a class="text-btn" href="#/billing/invoices/${encodeURIComponent(invoice.invoiceId)}">View bill</a></div>`).join('')}</details>`;
+  }
+  function availableSources(draft) {
+    return (b.state.billSources||[]).filter(visit=>visit.patientId===draft.patientId && (!visit.invoiceId || visit.invoiceId===draft.invoiceId || visit.visitId===draft.visitId));
+  }
+  function sourceOptions(draft) {
+    return [['','No visit selected'],...availableSources(draft).map(v=>[v.visitId,`${b.stamp(v.date||parse(v.prescriptionJson,{})?.date)} · ${v.doctorName||parse(v.prescriptionJson,{})?.doctorName||'Completed visit'}${v.prescriptionJson?' · Prescription':''}`])];
+  }
+  function updateBillSources(form) {
+    const picker=$('[name="prescriptionVisitId"]',form),draft=b.billDraft;
+    if(!picker || !draft || document.activeElement===picker)return;
+    const options=sourceOptions(draft).map(([value,label])=>`<option value="${esc(value)}" ${value===(draft.visitId||'')?'selected':''}>${esc(label)}</option>`).join('');
+    if(picker.innerHTML!==options)picker.innerHTML=options;
+  }
+  function chooseSource(draft,visitId) {
+    const visit=visitId ? source(visitId) : null;
+    if(visitId && (!visit || visit.patientId!==draft.patientId || (visit.invoiceId && visit.invoiceId!==draft.invoiceId)))throw new Error('Choose an available completed visit for this patient.');
+    draft.lines.forEach(line=>{if(line.sourceRowId)delete line.invoiceLineId;delete line.sourceRowId;delete line.sourceRowKind;});
+    draft.visitId=visit?.visitId||null;draft.prescriptionJson=visit?.prescriptionJson||null;draft.dirty=true;
+  }
   function supplyEditor(draft) {
-    if(!draft.visitId)return '';
     const visit=source(draft.visitId),rx=parse(draft.prescriptionJson,null);
-    if(!visit?.medications?.length)return rx?`<section class="card"><div class="card-body">${prescription(rx)}</div></section>`:'';
-    return `<section class="card"><div class="card-head"><h2>Prescription${pharmacy()?' & supply':''}</h2></div><div class="card-body"><p class="muted small mb">${pharmacy()?'Tick only medicines supplied here. Edit the quantity in bill items if supplying less.':'Outside pharmacy: prescription prints below the bill. No medicine charge or stock deduction.'}</p>${visit.medications.map(m=>`<div class="sop-ready"><strong>${esc(m.medicineName)}</strong><p class="muted small">${esc(m.dose)} · ${esc(m.frequency)} · ${esc(m.duration)} · ${esc(m.quantity)} ${esc(m.unit)}</p>${pharmacy()&&m.serviceId?`<label class="advance-option"><input type="checkbox" data-supply-id="${esc(m.rowId)}" ${draft.lines.some(l=>l.sourceRowId===m.rowId)?'checked':''}> Supply here</label>`:''}</div>`).join('')}</div></section>`;
+    const pending=b.state.visits?.find(v=>v.visitId===draft.pendingClinicalVisitId && v.patientId===draft.patientId && v.status==='In progress');
+    const picker=select('Visit / prescription','prescriptionVisitId',sourceOptions(draft),draft.visitId||'',draft.patientId?'':'disabled');
+    const details=rx?prescription(rx).replace('<h2>Prescription</h2>',''):`<p class="muted small">${draft.visitId?'No prescription recorded for this visit.':draft.patientId?'Select a completed visit to include its prescription on the bill.':'Select the patient to see their prescriptions.'}</p>`;
+    const supply=visit?.medications?.length && pharmacy()?`<div class="mt"><p class="muted small">Tick only medicines supplied here. Reduce quantities in bill items when supplying less.</p>${visit.medications.filter(m=>m.serviceId).map(m=>`<div class="sop-ready"><strong>${esc(m.medicineName)}</strong><label class="advance-option"><input type="checkbox" data-supply-id="${esc(m.rowId)}" ${draft.lines.some(l=>l.sourceRowId===m.rowId)?'checked':''}> Supply here</label></div>`).join('')}</div>`:'';
+    return `<section class="card bill-prescription"><div class="card-head"><h2>Prescription</h2>${draft.patientId&&b.canManage('clinical')?button(pending?'Continue visit':'Record visit','clinical-bill-record',draft.patientId,'small','plus'):''}</div><div class="card-body form-stack">${picker}${details}${rx?`<p class="muted small">The prescription prints below the bill total.${!pharmacy()?' Outside pharmacy: no medicine charge or stock deduction.':''}</p>`:''}${pending?'<p class="info-box">Visit notes are saved as a draft. Complete the visit to include its prescription.</p>':''}${supply}</div></section>`;
+  }
+  async function recordPatient(patientId,fromBill=false) {
+    if(!b.canManage('clinical'))throw new Error('Clinical Manage access is required.');
+    if(fromBill)b.captureBillDraft();
+    const open=async doctorUserId=>{
+      const out=await b.mutate('visit.start',{patientId,...(doctorUserId?{doctorUserId}:{})});
+      if(fromBill&&b.billDraft?.patientId===patientId)b.billDraft.pendingClinicalVisitId=out.id;
+      b.closeDrawer();
+      b.visitForm(out.id,fromBill?async saved=>{
+        const draft=b.billDraft;
+        if(!draft || draft.patientId!==saved.patientId){b.go(`patients/${saved.patientId}/history`);return;}
+        if(saved.complete){chooseSource(draft,saved.visitId);draft.pendingClinicalVisitId=null;}
+        b.render();
+      }:null);
+    };
+    if(['OWNER','DOCTOR'].includes(b.state.user.role))await open();
+    else b.drawer('Record visit','Choose the clinician treating this patient.',select('Clinician','doctorUserId',b.state.members.filter(m=>['OWNER','DOCTOR'].includes(m.role)).map(m=>[m.userId,m.displayName]),'','required'),'Continue',async data=>open(data.doctorUserId));
   }
   async function handle(action,id,el) {
     if(!action.startsWith('clinical-'))return false;
-    if(action==='clinical-treatment-add'||action==='clinical-medicine-add'){
+    if(action==='clinical-patient-start'||action==='clinical-bill-record'){
+      await recordPatient(id,action==='clinical-bill-record');
+    }else if(action==='clinical-treatment-add'||action==='clinical-medicine-add'){
       const medicine=action==='clinical-medicine-add';
       const target=$(medicine?'#clinical-medications':'#clinical-treatments');
       if(target.children.length>=30)throw new Error('Use up to 30 rows.');
@@ -114,7 +158,13 @@ export function createClinicalWorkflow(b) {
   }
   function bindBill(form) {
     form.addEventListener('change',event=>{
-      const input=event.target;if(!input.matches('[data-supply-id]'))return;
+      const input=event.target;
+      if(input.name==='prescriptionVisitId'){
+        b.captureBillDraft();
+        try{chooseSource(b.billDraft,input.value);b.render();}catch(error){b.notify(error.message);b.render();}
+        return;
+      }
+      if(!input.matches('[data-supply-id]'))return;
       b.captureBillDraft();const draft=b.billDraft;
       try{
         if(input.checked){const item=source(draft.visitId)?.medications.find(m=>m.rowId===input.dataset.supplyId);const line=billingLine(item);draft.lines=draft.lines.filter(l=>l.serviceId||l.description?.trim()||Number(l.unitPrice)>0);draft.lines.push(line);}
@@ -123,5 +173,5 @@ export function createClinicalWorkflow(b) {
       }catch(error){input.checked=false;b.notify(error.message);}
     });
   }
-  return {healthForm,readHealth,healthView,editor,readRows,bindEditor,visitDetails,prescription,pending,supplyEditor,handle,bindBill,pharmacy};
+  return {healthForm,readHealth,healthView,editor,readRows,bindEditor,visitDetails,prescription,pending,supplyEditor,billOnlyHistory,updateBillSources,handle,bindBill,pharmacy};
 }

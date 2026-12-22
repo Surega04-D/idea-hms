@@ -1,4 +1,4 @@
-import { createClinicalWorkflow } from "./clinical.js?v=0.2.0-sop1";
+import { createClinicalWorkflow } from "./clinical.js?v=0.2.0-care-link1";
 // idea HMS: a small Moqui-backed clinic workspace. All records come from the server.
 import "./loading.js?v=0.2.0-r1";
 import { createAuthViews } from "./auth-ui.js?v=0.2.0-workflow-repairs1";
@@ -247,7 +247,7 @@ const invoiceStatus = (inv) =>
 const clinical = createClinicalWorkflow({
   get state(){return state;},get billDraft(){return billDraft;},
   esc,field,area,select,button,day,memberName,patient,canManage,api,refresh,mutate,
-  drawer,closeDrawer,go,notify,simpleAction,render,visitForm,captureBillDraft,startBill
+  drawer,closeDrawer,go,notify,simpleAction,render,visitForm,captureBillDraft,startBill,localDate,stamp
 });
 async function api(path, body) {
   busy++;
@@ -323,6 +323,7 @@ async function refresh({ preserveBill = false } = {}) {
   if (!canManage("billing")) billDraft = null;
   if (preserveBill && form?.isConnected && billDraft && canManage("billing")) {
     updateDraftTotal();
+    clinical.updateBillSources(form);
     return;
   }
   render();
@@ -867,6 +868,10 @@ function accountPage(id) {
 function accountInvoiceForm(id) {
   startBill(id, true);
 }
+function patientCareHistory(id, visits) {
+  const files=(state.attachments || []).filter(file=>file.patientId===id);
+  return `<section class="card patient-care-history mt"><div class="card-head"><div><h2>Visit history</h2><p class="muted small">${visits.length} visits · ${files.length} X-rays / files</p></div>${canManage("clinical") ? button("Record visit", "clinical-patient-start", id, "small primary", "plus") : ""}</div>${visits.length ? `<div class="timeline care-timeline">${[...visits].sort((a,b)=>toDate(b.startedAt)-toDate(a.startedAt)).map(visitCard).join("")}</div>` : `<div class="card-body muted">No treatment notes recorded yet. Record why the patient came, what was done and any prescription or X-rays.</div>`}${clinical.billOnlyHistory(id)}</section>`;
+}
 function patientPage(id, tab = "profile") {
   const p = patient(id);
   if (!p) {
@@ -900,16 +905,11 @@ function patientPage(id, tab = "profile") {
           toDate(a.startsAt) >= new Date(),
       )
       .sort((a, b) => toDate(a.startsAt) - toDate(b.startsAt))[0];
-    body = `<div class="grid-main"><section class="card"><div class="card-head"><h2>Patient details</h2>${canManage("patients") ? button("Edit details", "patient-edit", id, "small ghost", "edit") : ""}</div><div class="card-body"><dl class="detail-grid"><div class="detail"><dt>Full name</dt><dd>${esc(p.name)}</dd></div><div class="detail"><dt>Patient ID</dt><dd>${esc(p.mrn)}</dd></div><div class="detail"><dt>Date of birth</dt><dd>${esc(day(p.birthDate))} · ${esc(age(p.birthDate))}</dd></div><div class="detail"><dt>Sex</dt><dd>${esc(p.sex)}</dd></div><div class="detail"><dt>Phone number</dt><dd>${esc(p.phone)}</dd></div><div class="detail"><dt>Registered on</dt><dd>${esc(day(p.createdAt))}</dd></div><div class="detail"><dt>Address</dt><dd>${esc(p.address || "Not recorded")}</dd></div></dl>${p.healthHistory ? clinical.healthView(p.healthHistory) : ""}</div></section><div class="stack">${canView("appointments") ? `<section class="card"><div class="card-head"><h2>Next appointment</h2>${icon("calendar", 16)}</div><div class="card-body">${next ? `<div class="strong">${esc(day(next.startsAt))} · ${esc(time(next.startsAt))}</div><p class="muted small mt">${esc(memberName(next.doctorUserId))}</p><div class="mt">${pill(next.status)}</div>` : `<p class="muted small mb">No upcoming appointment.</p>${canManage("appointments") ? button("Book appointment", "book", id, "small primary", "plus") : ""}`}</div></section>` : ""}<div class="info-box">${icon("shield", 15)} One patient record connects appointments, consultation history and billing.</div></div></div>`;
+    body = `${canClinical() ? patientCareHistory(id, visits) : ""}<div class="grid-main mt"><section class="card"><div class="card-head"><h2>Patient details</h2>${canManage("patients") ? button("Edit details", "patient-edit", id, "small ghost", "edit") : ""}</div><div class="card-body"><dl class="detail-grid"><div class="detail"><dt>Full name</dt><dd>${esc(p.name)}</dd></div><div class="detail"><dt>Patient ID</dt><dd>${esc(p.mrn)}</dd></div><div class="detail"><dt>Date of birth</dt><dd>${esc(day(p.birthDate))} · ${esc(age(p.birthDate))}</dd></div><div class="detail"><dt>Sex</dt><dd>${esc(p.sex)}</dd></div><div class="detail"><dt>Phone number</dt><dd>${esc(p.phone)}</dd></div><div class="detail"><dt>Registered on</dt><dd>${esc(day(p.createdAt))}</dd></div><div class="detail"><dt>Address</dt><dd>${esc(p.address || "Not recorded")}</dd></div></dl>${p.healthHistory ? clinical.healthView(p.healthHistory) : ""}</div></section><div class="stack">${canView("appointments") ? `<section class="card"><div class="card-head"><h2>Next appointment</h2>${icon("calendar", 16)}</div><div class="card-body">${next ? `<div class="strong">${esc(day(next.startsAt))} · ${esc(time(next.startsAt))}</div><p class="muted small mt">${esc(memberName(next.doctorUserId))}</p><div class="mt">${pill(next.status)}</div>` : `<p class="muted small mb">No upcoming appointment.</p>${canManage("appointments") ? button("Book appointment", "book", id, "small primary", "plus") : ""}`}</div></section>` : ""}<div class="info-box">${icon("shield", 15)} One patient record connects appointments, consultation history and billing.</div></div></div>`;
   } else if (tab === "appointments")
     body = `<section class="card"><div class="card-head"><h2>Appointment history</h2>${canManage("appointments") ? button("Book appointment", "book", id, "small primary", "plus") : ""}</div>${appointmentTable([...state.appointments, ...(state.followUps || [])].filter((a) => a.patientId === id))}</section>`;
   else if (tab === "history")
-    body = visits.length
-      ? `<div class="timeline">${[...visits]
-          .sort((a, b) => toDate(b.startedAt) - toDate(a.startedAt))
-          .map((v) => visitCard(v))
-          .join("")}</div>`
-      : `<section class="card">${empty("A care history starts with a visit", "Book an appointment, then choose Start visit on the appointment date. Completed consultations appear here.", canManage("appointments") ? button("Book appointment", "book", id, "primary", "plus") : canView("appointments") ? `<a class="btn primary" href="#/appointments">Open appointments</a>` : "", "history")}</section>`;
+    body = patientCareHistory(id, visits);
   else if (tab === "billing")
     body = `<section class="card mb"><div class="card-head"><h2>Patient bills</h2><div class="row"><a class="btn small" href="#/billing/accounts/${id}">Open account</a>${canManage("billing") ? button("Create bill", "invoice-new", id, "small primary", "plus") : ""}</div></div>${invoiceTable(bills, false)}</section><section class="card"><div class="card-head"><h2>Receipts & refunds</h2><div class="row">${owner() && Number(b.advance) > 0 ? button("Refund advance", "refund", id, "small") : ""}${canManage("billing") ? button("Record advance", "advance-new", id, "small", "plus") : ""}</div></div><div class="card-body">${ledger(id)}</div></section>`;
   layout(
@@ -1355,7 +1355,7 @@ function appointmentForm(patientId = "", appointmentId = "", followUp = null) {
   $("#booking-patient").addEventListener("change", slots);
   slots();
 }
-function visitForm(id) {
+function visitForm(id, onSaved = null) {
   const v = state.visits.find((v) => v.visitId === id);
   if (!v) return;
   drawer(
@@ -1367,7 +1367,8 @@ function visitForm(id) {
       const complete = submitter?.value !== "draft";
       await mutate("visit.save", { ...data, visitId: id, revision: v.revision || 1, complete, treatments: clinical.readRows("treatment"), medications: clinical.readRows("medicine"), prepareBill: Boolean($('[name="prepareBill"]:checked', $("#drawer-form"))) }, key);
       closeDrawer();
-      go(`patients/${v.patientId}/history`);
+      if (onSaved) await onSaved({visitId:id,patientId:v.patientId,complete});
+      else go(`patients/${v.patientId}/history`);
       notify(
         complete
           ? "Visit completed and saved to clinical history."
@@ -1680,6 +1681,7 @@ function billEditor() {
   const changed = (event) => {
     if (event.target.name === "patientId") {
       captureBillDraft();
+      billDraft.pendingClinicalVisitId = null;
       billDraft.visitId = null;
       billDraft.prescriptionJson = null;
       billDraft.lines.forEach(l=>{if(l.sourceRowId)delete l.invoiceLineId;delete l.sourceRowId;delete l.sourceRowKind;});

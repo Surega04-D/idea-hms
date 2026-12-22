@@ -71,7 +71,7 @@
       def doctor=find('Membership').condition('userId',visit.doctorUserId).one()
       if (doctor && doctor.organizationPartyId!=org) fail('Doctor not found in your clinic.')
       def prescription=visit.status=='Completed' && medications ? [doctorName:doctor?.displayName ?: 'Clinician',date:visit.completedAt,medicines:medications] : null
-      source=[visitId:visitId,patientId:patientId,status:request?.status,treatments:treatments,medications:medications,rows:treatments+medications.collect { [sourceRowId:it.rowId,sourceRowKind:'medicine',serviceId:it.serviceId,quantity:it.quantity,name:it.medicineName,unit:it.unit] },prescriptionJson:prescription ? groovy.json.JsonOutput.toJson(prescription) : null]
+      source=[visitId:visitId,patientId:patientId,doctorName:doctor?.displayName ?: 'Clinician',status:request?.status,treatments:treatments,medications:medications,rows:treatments+medications.collect { [sourceRowId:it.rowId,sourceRowKind:'medicine',serviceId:it.serviceId,quantity:it.quantity,name:it.medicineName,unit:it.unit] },prescriptionJson:prescription ? groovy.json.JsonOutput.toJson(prescription) : null]
     ]]></script></actions>
   </service>
   <service verb="get" noun="Context" authenticate="anonymous-all" allow-remote="false">
@@ -85,9 +85,19 @@
       def fields=['serviceId','name','unit','description','catalogueType']
       def requests=(clinical || billing) ? rows('VisitBillRequest') : []
       def sources=[]
-      if (billing) requests.each { request ->
-        def out=ec.service.sync().name('idea.ClinicalWorkflowServices.get#BillSource').parameters([visitId:request.visitId,patientId:request.patientId,invoiceId:request.invoiceId,validateBill:false]).call().source
-        if(out) sources.add(out)
+      if (billing) {
+        def invoices=rows('Invoice').findAll { it.status!='Cancelled' }
+        rows('Visit').findAll { it.status=='Completed' }.each { visit ->
+          def request=requests.find { it.visitId==visit.visitId }
+          def invoice=invoices.find { it.visitId==visit.visitId }
+          def out=ec.service.sync().name('idea.ClinicalWorkflowServices.get#BillSource').parameters([visitId:visit.visitId,patientId:visit.patientId,invoiceId:invoice?.invoiceId,validateBill:false]).call().source
+          if(out){
+            out.date=visit.completedAt ?: visit.startedAt
+            out.invoiceId=invoice?.invoiceId
+            out.status=invoice ? (invoice.status=='Draft' ? 'Draft' : 'Billed') : (request?.status ?: 'Ready')
+            sources.add(out)
+          }
+        }
       }
       clinicalContext=[clinicalTreatments:catalogue.findAll { (it.catalogueType ?: 'service')=='service' }.collect { new LinkedHashMap(it).subMap(fields) },prescribingMedicines:catalogue.findAll { it.catalogueType=='medicine' }.collect { new LinkedHashMap(it).subMap(fields) },attachments:clinical ? rows('ClinicalAttachment').findAll { it.archived!='Y' }.collect { new LinkedHashMap(it).subMap(['attachmentId','patientId','visitId','fileName','contentType','byteSize','tooth','category','createdAt']) } : [],billRequests:requests.collect { row -> def item=new LinkedHashMap(row).subMap(['visitId','patientId','status','createdAt']);if(billing)item.invoiceId=row.invoiceId;item },billSources:sources]
     ]]></script></actions>

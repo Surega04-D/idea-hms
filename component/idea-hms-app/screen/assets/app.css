@@ -2296,9 +2296,12 @@ body:not(.auth-page) :is(.app-shell, .drawer) :is(strong, b) {
 @media print{.bill-items-print{overflow:visible}.bill-items-print table{min-width:0;width:100%}}
 /* A print drawer follows #app in the DOM; hide the shell's viewport-height spacer. */
 @media print{
+  @page{margin:12mm}
   html,body{background:#fff!important}
   body.dialog-open{overflow:visible!important}
   body.dialog-open #app{display:none!important}
-  .app-shell{min-height:0!important}
+  .app-shell{min-height:0!important;margin:0!important;box-shadow:none!important}
   .modal-backdrop{backdrop-filter:none!important}
 }
+
+.patient-care-history .care-timeline{padding:18px}.patient-care-history .visit-card{box-shadow:none}.bill-only-care{margin:18px}.bill-prescription .prescription-print table{width:100%}.bill-prescription .prescription-print{margin-top:0}.patient-care-history .card-head p{margin-top:5px}
