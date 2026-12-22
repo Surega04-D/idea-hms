@@ -2296,6 +2296,7 @@ body:not(.auth-page) :is(.app-shell, .drawer) :is(strong, b) {
 @media print{.bill-items-print{overflow:visible}.bill-items-print table{min-width:0;width:100%}}
 /* A print drawer follows #app in the DOM; hide the shell's viewport-height spacer. */
 @media print{
+  html,body{background:#fff!important}
   body.dialog-open{overflow:visible!important}
   body.dialog-open #app{display:none!important}
   .app-shell{min-height:0!important}
