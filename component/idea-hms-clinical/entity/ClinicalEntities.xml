@@ -50,6 +50,7 @@
     <field name="organizationPartyId" type="id"/>
     <field name="patientId" type="id"/>
     <field name="visitId" type="id"/>
+    <field name="invoiceId" type="id"/>
     <field name="fileName" type="text-medium"/>
     <field name="contentType" type="text-short"/>
     <field name="byteSize" type="number-integer"/>

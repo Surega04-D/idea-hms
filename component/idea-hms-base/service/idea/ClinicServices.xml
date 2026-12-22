@@ -609,8 +609,9 @@
         }
         case 'attachment.archive': {
           def file=get('ClinicalAttachment','attachmentId',payload.attachmentId)
-          def visit=get('Visit','visitId',file.visitId)
-          if(role=='DOCTOR' && visit.doctorUserId!=ec.user.userId)fail('Only the treating doctor can archive this file.')
+          def care=file.visitId ? get('Visit','visitId',file.visitId) : file.invoiceId ? get('BillCareRecord','invoiceId',file.invoiceId) : null
+          if(care && care.patientId!=file.patientId)fail('The file does not belong to this care record.')
+          if(role=='DOCTOR' && (care ? care.doctorUserId!=ec.user.userId : file.createdBy!=ec.user.userId))fail('Only the treating doctor or file creator can archive this file.')
           if(file.archived=='Y')fail('This file is already archived.')
           file.archived='Y';file.archiveReason=text('reason',1000,true);file.update();target=file.attachmentId
           break

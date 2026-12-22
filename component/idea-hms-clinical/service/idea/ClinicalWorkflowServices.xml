@@ -102,7 +102,7 @@
           }
         }
       }
-      clinicalContext=[clinicalTreatments:catalogue.findAll { (it.catalogueType ?: 'service')=='service' }.collect { new LinkedHashMap(it).subMap(fields) },prescribingMedicines:catalogue.findAll { it.catalogueType=='medicine' }.collect { new LinkedHashMap(it).subMap(fields) },attachments:clinical ? rows('ClinicalAttachment').findAll { it.archived!='Y' }.collect { new LinkedHashMap(it).subMap(['attachmentId','patientId','visitId','fileName','contentType','byteSize','tooth','category','createdAt']) } : [],billRequests:requests.collect { row -> def item=new LinkedHashMap(row).subMap(['visitId','patientId','status','createdAt']);if(billing)item.invoiceId=row.invoiceId;item },billSources:sources]
+      clinicalContext=[clinicalTreatments:catalogue.findAll { (it.catalogueType ?: 'service')=='service' }.collect { new LinkedHashMap(it).subMap(fields) },prescribingMedicines:catalogue.findAll { it.catalogueType=='medicine' }.collect { new LinkedHashMap(it).subMap(fields) },attachments:clinical ? rows('ClinicalAttachment').findAll { it.archived!='Y' }.collect { new LinkedHashMap(it).subMap(['attachmentId','patientId','visitId','invoiceId','fileName','contentType','byteSize','tooth','category','createdAt','createdBy']) } : [],billRequests:requests.collect { row -> def item=new LinkedHashMap(row).subMap(['visitId','patientId','status','createdAt']);if(billing)item.invoiceId=row.invoiceId;item },billSources:sources]
     ]]></script></actions>
   </service>
   <service verb="finish" noun="Visit" authenticate="anonymous-all" allow-remote="false">
@@ -142,11 +142,29 @@
       def fail={String m -> ec.web?.request?.setAttribute('ideaPublicError',m);throw new IllegalArgumentException(m)}
       if(!access.permissions.contains('clinical.manage'))fail('Clinical Manage access is required to upload files.')
       String org=access.organizationPartyId
-      def visit=ec.entity.find('idea.hms.Visit').condition('organizationPartyId',org).condition('visitId',payload.visitId).disableAuthz().useCache(false).one()
-      if(!visit || visit.organizationPartyId!=org)fail('Visit not found in your clinic.')
-      if(visit.status!='In progress')fail('Upload files while the consultation is in progress.')
-      if(access.role=='DOCTOR' && visit.doctorUserId!=ec.user.userId)fail('Only the treating doctor can upload to this consultation.')
-      if(ec.entity.find('idea.hms.ClinicalAttachment').condition('organizationPartyId',org).condition('visitId',visit.visitId).disableAuthz().count()>=30)fail('Use up to 30 files per visit.')
+      def find={ String type -> ec.entity.find('idea.hms.'+type).condition('organizationPartyId',org).disableAuthz().useCache(false) }
+      def get={ String type,String key,value -> def row=find(type).condition(key,value).one();if(!row || row.organizationPartyId!=org)fail('Record not found in your clinic.');row }
+      if(payload.visitId && payload.invoiceId)fail('Choose one related care record.')
+      def visit=null,care=null,patient=null
+      if(payload.patientId){
+        patient=get('Patient','patientId',payload.patientId)
+        if(payload.visitId){
+          visit=get('Visit','visitId',payload.visitId)
+          if(visit.patientId!=patient.patientId)fail('The selected care belongs to another patient.')
+        }
+        if(payload.invoiceId){
+          care=get('BillCareRecord','invoiceId',payload.invoiceId)
+          if(care.patientId!=patient.patientId)fail('The selected care belongs to another patient.')
+        }
+      }else{
+        if(!payload.visitId || payload.invoiceId)fail('Choose a patient before uploading.')
+        visit=get('Visit','visitId',payload.visitId)
+        if(visit.status!='In progress')fail('Upload files while the consultation is in progress, or add a file from the patient Reports & images view.')
+        patient=get('Patient','patientId',visit.patientId)
+      }
+      if(access.role=='DOCTOR' && (visit || care) && (visit ?: care).doctorUserId!=ec.user.userId)fail('Only the treating doctor can upload to this care record.')
+      if(visit && find('ClinicalAttachment').condition('visitId',visit.visitId).count()>=30)fail('Use up to 30 files per visit.')
+      if(care && find('ClinicalAttachment').condition('invoiceId',care.invoiceId).count()>=30)fail('Use up to 30 files per care record.')
       String data=(payload.dataBase64 ?: '').toString()
       if(!data || data.length()>13981016)fail('Choose an image or PDF up to 10 MB.')
       byte[] bytes
@@ -184,7 +202,7 @@
       String tooth=(payload.tooth ?: '').toString().trim(),category=(payload.category ?: 'Report').toString()
       if(tooth.length()>30 || !(category in ['Report','Image','X-ray','Before','After','Other']))fail('Check the file category and area/site.')
       attachmentId=UUID.randomUUID().toString()
-      ec.entity.makeValue('idea.hms.ClinicalAttachment').setAll([attachmentId:attachmentId,organizationPartyId:org,patientId:visit.patientId,visitId:visit.visitId,fileName:name,contentType:mime,byteSize:bytes.length,tooth:tooth,category:category,archived:'N',createdAt:ec.user.nowTimestamp,createdBy:ec.user.userId]).create()
+      ec.entity.makeValue('idea.hms.ClinicalAttachment').setAll([attachmentId:attachmentId,organizationPartyId:org,patientId:patient.patientId,visitId:visit?.visitId,invoiceId:care?.invoiceId,fileName:name,contentType:mime,byteSize:bytes.length,tooth:tooth,category:category,archived:'N',createdAt:ec.user.nowTimestamp,createdBy:ec.user.userId]).create()
       ec.entity.makeValue('idea.hms.ClinicalAttachmentData').setAll([attachmentId:attachmentId,organizationPartyId:org,dataBase64:java.util.Base64.encoder.encodeToString(bytes)]).create()
     ]]></script></actions>
   </service>

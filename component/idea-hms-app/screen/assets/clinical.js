@@ -150,11 +150,32 @@ export function createClinicalWorkflow(b) {
   }
   function filesHistory(patientId) {
     const rows=(b.state.attachments||[]).filter(f=>f.patientId===patientId).sort((a,c)=>String(c.createdAt).localeCompare(String(a.createdAt)));
-    if(!rows.length)return '<div class="card-body muted">No reports or images saved for this patient.</div>';
-    return rows.map(f=>{
-      const visit=(b.state.visits||[]).find(v=>v.visitId===f.visitId&&v.patientId===patientId),treatment=parse(visit?.treatmentsJson)[0]?.name;
-      return `<article class="visit-card report-history-card"><div class="visit-head"><h3>${esc(f.category)} · ${esc(f.fileName)}</h3><p class="muted small">${esc(b.stamp(visit?.startedAt||f.createdAt))}${visit?' · '+esc(b.memberName(visit.doctorUserId)):''}</p>${treatment?`<p class="small">Related care: ${esc(treatment)}</p>`:''}</div><div class="card-body"><a class="text-btn" href="/attachment?attachmentId=${encodeURIComponent(f.attachmentId)}" target="_blank" rel="noopener">${esc(f.category)} · ${esc(f.fileName)}</a>${f.tooth?`<p class="small mt">Area / site: ${esc(f.tooth)}</p>`:''}<p class="muted small">${Math.ceil(Number(f.byteSize)/1024)} KB</p></div></article>`;
+    const add=b.canManage('clinical')?`<div class="card-body between"><p class="muted small">Add an X-ray, image or PDF directly to this patient.</p>${button('Add report / image','clinical-patient-file',patientId,'small primary','plus')}</div>`:'';
+    if(!rows.length)return add+'<div class="card-body muted">No reports or images saved for this patient.</div>';
+    return add+rows.map(f=>{
+      const visit=(b.state.visits||[]).find(v=>v.visitId===f.visitId&&v.patientId===patientId);
+      const bill=(b.state.billCareRecords||[]).find(r=>r.invoiceId===f.invoiceId&&r.patientId===patientId),care=visit||bill,treatment=parse(care?.treatmentsJson)[0]?.name;
+      const canArchive=b.canManage('clinical')&&(b.state.user.role!=='DOCTOR'||(care?care.doctorUserId===b.state.user.userId:f.createdBy===b.state.user.userId));
+      return `<article class="visit-card report-history-card"><div class="visit-head"><h3>${esc(f.category)} · ${esc(f.fileName)}</h3><p class="muted small">Added ${esc(b.stamp(f.createdAt))} · ${esc(b.memberName(f.createdBy))}</p>${care?`<p class="small">Related care: ${esc(treatment||'Consultation')} · ${esc(b.stamp(care.recordedAt||care.startedAt))} · ${esc(b.memberName(care.doctorUserId))}</p>`:'<p class="small muted">Patient file · no linked visit</p>'}</div><div class="card-body between"><div><a class="text-btn" href="/attachment?attachmentId=${encodeURIComponent(f.attachmentId)}" target="_blank" rel="noopener">${esc(f.category)} · ${esc(f.fileName)}</a>${f.tooth?`<p class="small mt">Area / site: ${esc(f.tooth)}</p>`:''}<p class="muted small">${Math.ceil(Number(f.byteSize)/1024)} KB</p></div>${canArchive?button('Archive','clinical-file-archive',f.attachmentId,'small ghost'):''}</div></article>`;
     }).join('');
+  }
+  function patientFileForm(patientId) {
+    if(!b.canManage('clinical'))throw new Error('Clinical Manage access is required.');
+    const patient=b.patient(patientId);if(!patient)throw new Error('Choose a patient.');
+    const care=[...(b.state.visits||[]).filter(v=>v.patientId===patientId).map(v=>({...v,key:'visit:'+v.visitId,date:v.startedAt})),...(b.state.billCareRecords||[]).filter(r=>r.patientId===patientId).map(r=>({...r,key:'bill:'+r.invoiceId,date:r.recordedAt}))]
+      .filter(r=>b.state.user.role!=='DOCTOR'||r.doctorUserId===b.state.user.userId).sort((a,c)=>String(c.date).localeCompare(String(a.date)));
+    const options=[['','Patient only · no linked visit'],...care.map(r=>[r.key,`${b.day(r.date)} · ${parse(r.treatmentsJson).map(t=>t.name).filter(Boolean).join(', ')||'Consultation'} · ${b.memberName(r.doctorUserId)}`])];
+    let sentFile=null,sentMeta='',sentKey='';
+    b.drawer('Add report / image',`${patient.name} · ${patient.mrn}`,
+      `<div class="form-stack">${select('File category','patientFileCategory',['Report','Image','X-ray','Before','After','Other'],'Report')}${select('Related care · optional','patientFileCare',options,'')}${field('Area / site · optional','patientFileSite','','text','maxlength="30"')}<label>Choose file<input type="file" id="patient-file" accept="image/png,image/jpeg,application/pdf" required></label><p class="muted small">PNG, JPG or PDF, up to 10 MB. No new consultation is created.</p></div>`,
+      'Upload file',async data=>{
+        const file=$('#patient-file')?.files?.[0];if(!file)throw new Error('Choose a file.');if(!file.size||file.size>10485760)throw new Error('Choose a non-empty file up to 10 MB.');
+        const link=data.patientFileCare||'',meta={patientId,category:data.patientFileCategory,tooth:data.patientFileSite,...(link.startsWith('visit:')?{visitId:link.slice(6)}:link.startsWith('bill:')?{invoiceId:link.slice(5)}:{})};
+        const signature=JSON.stringify(meta);if(sentFile!==file||sentMeta!==signature){sentKey=crypto.randomUUID();sentFile=file;sentMeta=signature;}
+        const encoded=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result).split(',')[1]);reader.onerror=()=>reject(new Error('The file could not be read.'));reader.readAsDataURL(file);});
+        await b.api('attachment-upload',{payload:{...meta,fileName:file.name,dataBase64:encoded},requestKey:sentKey});
+        await b.refresh();b.closeDrawer();b.render();b.notify('File added to the patient.');
+      });
   }
   async function recordPatient(patientId,fromBill=false) {
     if(!b.canManage('clinical'))throw new Error('Clinical Manage access is required.');
@@ -175,7 +196,8 @@ export function createClinicalWorkflow(b) {
   }
   async function handle(action,id,el) {
     if(!action.startsWith('clinical-'))return false;
-    if(action==='clinical-bill-medicine-add'){
+    if(action==='clinical-patient-file')patientFileForm(id);
+    else if(action==='clinical-bill-medicine-add'){
       b.captureBillDraft();const care=b.billDraft.care||(b.billDraft.care={medications:[]});if(care.medications.length>=30)throw new Error('Use up to 30 prescription medicines.');care.medications.push({rowId:crypto.randomUUID(),medicineName:'',quantity:1,unit:'item'});b.render();
     }else if(action==='clinical-bill-medicine-remove'){
       const row=el.closest('.bill-rx-row'),rowId=row.dataset.rowId;row.remove();b.captureBillDraft();b.billDraft.lines=b.billDraft.lines.filter(l=>l.sourceRowId!==rowId);b.render();

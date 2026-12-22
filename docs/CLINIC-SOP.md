@@ -30,7 +30,7 @@ Open the patient and choose the clearly named history view:
 
 - **Visits & treatments:** consultation findings, care given and corrections.
 - **Prescriptions:** medicines, quantities, food timing and when-needed directions; print a prescription here.
-- **Reports & images:** saved files, their date and related care.
+- **Reports & images:** choose **Add report / image**, pick the file and choose **Upload file**. X-rays, PNG/JPG images and PDFs are supported. **Related care** is optional; leave it as **Patient only** when no visit needs linking. No new consultation is required.
 
 - Not finished yet? Choose **Save draft bill**. Later choose **Edit draft**, finish the entries and **Save & issue bill**.
 - Need to correct an old care note? Choose **Add amendment**. The original stays visible.
