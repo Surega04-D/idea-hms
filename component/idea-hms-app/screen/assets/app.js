@@ -472,7 +472,7 @@ function queuePage() {
   const manage = canManage("appointments");
   const wait = (entry) => `<span data-queue-wait="${esc(toDate(entry.arrivedAt).toISOString())}" data-queue-stop="${entry.calledAt || entry.finishedAt ? esc(toDate(entry.calledAt || entry.finishedAt).toISOString()) : ""}">${queueDuration(entry.arrivedAt, entry.calledAt || entry.finishedAt)}</span>`;
   layout(`${heading("Queue", `${day(state.queueDate + "T12:00:00+05:30")} · Patients are called in arrival order.`, manage ? button("Add patient", "queue-add", "", "primary", "plus") : "")}${queueTabs()}
-    <section class="card queue-current" id="queue-current" aria-live="polite"><div class="card-head"><h2>Now calling</h2>${!current && manage ? `<button type="button" class="btn primary" data-action="queue-next" ${waiting.length ? "" : "disabled"}>Call next</button>` : ""}</div><div class="card-body">${current ? `<div class="queue-current-patient"><strong class="queue-token">${queueNumber(current)}</strong><div><h2>${esc(patient(current.patientId).name)}</h2><p class="muted">${esc(patient(current.patientId).phone)} · Arrived ${esc(time(current.arrivedAt))}</p><p class="muted small">Called ${esc(time(current.calledAt))} · Waited ${wait(current)}</p></div>${manage ? `<div class="row">${button("Done", "queue-done", current.queueEntryId, "primary", "check")}</div>` : ""}</div>` : '<p class="muted">No patient is being called.</p>'}</div></section>
+    <section class="card queue-current" id="queue-current" aria-live="polite"><div class="card-head"><h2>Now calling</h2>${!current && manage ? `<button type="button" class="btn primary" data-action="queue-next" ${waiting.length ? "" : "disabled"}>Call next</button>` : ""}</div><div class="card-body">${current ? `<div class="queue-current-patient"><strong class="queue-token">${queueNumber(current)}</strong><div><h2>${esc(patient(current.patientId).name)}</h2><p class="muted">${esc(patient(current.patientId).phone)} · Arrived ${esc(time(current.arrivedAt))}</p><p class="muted small">Called ${esc(time(current.calledAt))} · Waited ${wait(current)}</p></div>${manage ? `<div class="row">${button("Not here", "queue-skip", current.queueEntryId, "small ghost")}${button("Done", "queue-done", current.queueEntryId, "primary", "check")}</div>` : ""}</div>` : '<p class="muted">No patient is being called.</p>'}</div></section>
     <section class="card mt" id="queue-waiting"><div class="card-head"><h2>Waiting (${waiting.length})</h2></div>${waiting.length ? `<div class="table-wrap"><table><thead><tr><th>Token</th><th>Patient</th><th>Arrived</th><th>Waiting</th></tr></thead><tbody>${waiting.map((entry) => `<tr data-queue-id="${esc(entry.queueEntryId)}"><td class="strong mono">${queueNumber(entry)}</td><td>${patientName(patient(entry.patientId))}<p class="muted small">${esc(patient(entry.patientId).phone)}</p></td><td>${esc(time(entry.arrivedAt))}</td><td>${wait(entry)}</td></tr>`).join("")}</tbody></table></div>` : '<div class="card-body muted">No patients waiting.</div>'}</section>
 `, "queue");
 }
@@ -910,7 +910,7 @@ function visitCard(v) {
     (owner() ||
       state.user.role !== "DOCTOR" ||
       v.doctorUserId === state.user.userId);
-  return `<article class="visit-card"><div class="visit-head between"><div><h3>${esc(day(v.startedAt))} <span class="muted small">· ${esc(time(v.startedAt))}</span></h3><p class="muted small gap-top-5">${esc(memberName(v.doctorUserId))}</p></div><div class="row">${pill(v.status)}${canEdit ? button(v.status === "Completed" ? "Add amendment" : "Open consultation", v.status === "Completed" ? "visit-amend" : "visit-edit", v.visitId, "small", v.status === "Completed" ? "plus" : "edit") : ""}</div></div>${fields.length ? `<dl class="visit-fields">${fields.map(([label, key]) => `<div><dt>${label}</dt><dd>${esc(v[key])}</dd></div>`).join("")}${v.followUp ? `<div><dt>Follow-up</dt><dd>${esc(day(v.followUp))}</dd></div>` : ""}</dl>` : '<div class="card-body muted small">Consultation in progress. Clinical notes have not been saved yet.</div>'}${state.amendments
+  return `<article class="visit-card"><div class="visit-head between"><div><h3>${esc(day(v.startedAt))} <span class="muted small">· ${esc(time(v.startedAt))}</span></h3><p class="muted small gap-top-5">${esc(memberName(v.doctorUserId))}</p></div><div class="row">${pill(v.status)}${canEdit ? button(v.status === "Completed" ? "Add amendment" : "Open consultation", v.status === "Completed" ? "visit-amend" : "visit-edit", v.visitId, "small", v.status === "Completed" ? "plus" : "edit") : ""}</div></div>${fields.length || v.followUp ? `<dl class="visit-fields">${fields.map(([label, key]) => `<div><dt>${label}</dt><dd>${esc(v[key])}</dd></div>`).join("")}${v.followUp ? `<div><dt>Follow-up</dt><dd>${esc(day(v.followUp))}</dd></div>` : ""}</dl>` : '<div class="card-body muted small">Consultation in progress. Clinical notes have not been saved yet.</div>'}${state.amendments
     .filter((a) => a.visitId === v.visitId)
     .map(
       (a) =>
@@ -1267,7 +1267,7 @@ function appointmentForm(patientId = "", appointmentId = "", followUp = null) {
         startsAt: `${data.date}T${data.slot}`,
         reason: data.reason,
         ...(a ? { appointmentId: a.appointmentId } : {}),
-        ...(followUp ? { followUpId: followUp.followUpId } : {}),
+        ...(followUp ? { followUpId: followUp.followUpId, followUpDate: followUp.date } : {}),
       };
       await mutate(
         a ? "appointment.reschedule" : "appointment.book",
@@ -1342,7 +1342,7 @@ function visitForm(id) {
     "Complete visit",
     async (data, key, submitter) => {
       const complete = submitter?.value !== "draft";
-      await mutate("visit.save", { ...data, visitId: id, complete }, key);
+      await mutate("visit.save", { ...data, visitId: id, revision: v.revision || 1, complete }, key);
       closeDrawer();
       go(`patients/${v.patientId}/history`);
       notify(
@@ -2197,7 +2197,7 @@ document.addEventListener("click", async (event) => {
           const operation = {"queue-next":"queue.callNext", "queue-done":"queue.finish", "queue-skip":"queue.skip"}[action];
           const out = await mutate(operation, action === "queue-next" ? {queueDate:state.queueDate} : {queueEntryId:id});
           const token = state.queue.find((entry) => entry.queueEntryId === out.id);
-          if (token) notify(`Token ${queueNumber(token)} ${token.status === "Called" ? "called" : "completed"}.`);
+          if (token) notify(`Token ${queueNumber(token)} ${token.status === "Called" ? "called" : token.status === "Skipped" ? "skipped" : "completed"}.`);
         } finally {
           queueSaving = false;
           if (el.isConnected) el.disabled = false;

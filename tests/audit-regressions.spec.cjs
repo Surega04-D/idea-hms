@@ -185,7 +185,7 @@ test("disabled doctors retain clinical authorship without regaining access or bo
   sql(`UPDATE appointment SET starts_at=CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Kolkata', ends_at=(CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Kolkata') + INTERVAL '15 minutes' WHERE appointment_id=${q(appointmentId)} AND organization_party_id=${q(clinic.org)}`);
   const visitId = ok(await clinic.api.action("visit.start", { appointmentId })).id;
   ok(await clinic.api.action("visit.save", {
-    visitId, complaints: "Fictional test complaint", diagnosis: "Fictional test diagnosis", complete: true,
+    visitId, revision: 1, complaints: "Fictional test complaint", diagnosis: "Fictional test diagnosis", complete: true,
   }));
   const doctor = await client(username);
   ok(await doctor.action("visit.amend", { visitId, note: "Fictional historical amendment" }));

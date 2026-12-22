@@ -35,7 +35,9 @@
       if (queueRecordDate) { try { recordDay=java.sql.Date.valueOf(java.time.LocalDate.parse(queueRecordDate.toString())) } catch (Exception ignored) { recordDay=queueDate } }
       def queueRecords=recordDay == queueDate ? queue : readQueue(recordDay)
       def queueSummary=[total:queueRecords.size(),walkIns:queueRecords.count { it.arrivalType == 'Walk-in' },appointments:queueRecords.count { it.arrivalType == 'Appointment' },completed:queueRecords.count { it.status == 'Completed' },waiting:queueRecords.count { it.status in ['Waiting','Called'] },unrecorded:queueRecords.count { !it.arrivalType }]
-      def visits = clinical ? rows('Visit').collect { clean(it,['visitId','patientId','appointmentId','doctorUserId','status','complaints','history','allergies','vitals','diagnosis','prescription','plan','followUp','startedAt','completedAt']) } : []
+      def visitRecords = clinical || has('appointments.view') ? rows('Visit') : []
+      def visits = clinical ? visitRecords.collect { clean(it,['visitId','patientId','appointmentId','doctorUserId','status','revision','complaints','history','allergies','vitals','diagnosis','prescription','plan','followUp','startedAt','completedAt']) } : []
+      visits.each { it.revision=(it.revision ?: 1) as int }
       def amendments = clinical ? rows('VisitAmendment').collect { clean(it,['amendmentId','visitId','userId','note','createdAt']) } : []
       def catalogue = billing || has('treatments.view') || has('medicines.view') ? rows('ServiceDefinition') : []
       def catalogueFields=['serviceId','catalogueType','name','unit','description','unitPrice','active','updatedAt']
@@ -72,14 +74,19 @@
       // Scheduling access receives only follow-up fields, never bill amounts or payment data.
       def followUps = []
       if (has('appointments.view')) {
+        def scheduled = { String patientId, String day -> appointmentRecords.any { it.patientId == patientId && !(it.status in ['Cancelled','No show']) && (it.startsAt.toLocalDateTime().toLocalDate().toString() == day || it.followUpDate?.toString() == day) } }
         billingRecords.findAll { it.status != 'Cancelled' && !it.nextAppointmentId && it.nextAppointmentJson }.sort { a,b -> b.createdAt <=> a.createdAt }.each { inv ->
           def note
           try { note = new groovy.json.JsonSlurper().parseText(inv.nextAppointmentJson) } catch (Exception ignored) { note=null }
           if (note instanceof Map && note.date && note.booked != true && !note.time) {
             String d=note.date.toString()
-            boolean scheduled=appointments.any { it.patientId == inv.patientId && !(it.status in ['Cancelled','No show']) && it.startsAt.toLocalDateTime().toLocalDate().toString() == d }
-            if (!scheduled && !followUps.any { it.patientId == inv.patientId && it.date == d }) followUps.add([followUpId:inv.invoiceId,patientId:inv.patientId,date:d,doctorUserId:note.doctorUserId ?: '',reason:note.reason ?: '',status:'Time not set'])
+            if (!scheduled(inv.patientId,d) && !followUps.any { it.patientId == inv.patientId && it.date == d }) followUps.add([followUpId:inv.invoiceId,patientId:inv.patientId,date:d,doctorUserId:note.doctorUserId ?: '',reason:note.reason ?: '',status:'Time not set'])
           }
+        }
+        // Reception receives only scheduling identity/date, never consultation text.
+        visitRecords.findAll { it.followUp }.sort { a,b -> b.startedAt <=> a.startedAt }.each { visit ->
+          String day=visit.followUp.toString()
+          if (!scheduled(visit.patientId,day) && !followUps.any { it.patientId == visit.patientId && it.date == day }) followUps.add([followUpId:'visit:'+visit.visitId,patientId:visit.patientId,date:day,doctorUserId:visit.doctorUserId,reason:'Follow-up',status:'Time not set'])
         }
       }
       def lines = billing ? rows('InvoiceLine') : []
@@ -258,7 +265,7 @@
         if (!doctorId || !(slot ==~ /[0-9]{2}:[0-9]{2}/)) fail('Select a dentist and available time for the next appointment.')
         def fields=appointmentFields(patientId,doctorId,nextDate.toString()+'T'+slot)
         note.booked=true
-        [note:note,fields:fields+[reason:reason ?: 'Follow-up']]
+        [note:note,fields:fields+[reason:reason ?: 'Follow-up',followUpDate:java.sql.Date.valueOf(nextDate)]]
       }
       def paymentRows = { Map data, String amountKey='paymentAmount', String methodKey='paymentMethod', String referenceKey='paymentReference' ->
         def input
@@ -410,6 +417,7 @@
         if (active && !requestedType) return active.queueEntryId
         String arrivalType=requestedType ?: 'Walk-in'
         if (!(arrivalType in ['Walk-in','Appointment'])) fail('Choose Walk-in or Appointment.')
+        if (active?.appointmentId && (arrivalType != 'Appointment' || appointmentId != active.appointmentId)) fail('This patient already has an active token for another appointment. Finish or skip that token first.')
         def appointment=null
         if (arrivalType == 'Appointment') {
           appointment=get('Appointment','appointmentId',appointmentId)
@@ -476,17 +484,35 @@
           def followUp=null; def followUpNote=null
           if (payload.followUpId) {
             if (action != 'appointment.book') fail('Use Book appointment to set a follow-up time.')
-            followUp=get('Invoice','invoiceId',payload.followUpId)
-            try { followUpNote=new groovy.json.JsonSlurper().parseText(followUp.nextAppointmentJson ?: '{}') } catch (Exception ignored) { fail('Select a valid follow-up.') }
-            if (followUp.patientId != patient.patientId || followUp.status == 'Cancelled' || followUp.nextAppointmentId || !(followUpNote instanceof Map) || !followUpNote.date || followUpNote.booked == true) fail('This follow-up is no longer waiting for a time. Refresh Appointments.')
+            boolean clinicalFollowUp=payload.followUpId.toString().startsWith('visit:')
+            if (clinicalFollowUp) {
+              followUp=get('Visit','visitId',payload.followUpId.toString().substring(6))
+              if (followUp.patientId != patient.patientId || !followUp.followUp) fail('This follow-up is no longer waiting for a time. Refresh Appointments.')
+              followUpNote=[date:followUp.followUp.toString()]
+              if (!payload.followUpDate) fail('Refresh Appointments before booking this clinical follow-up.')
+            } else {
+              followUp=get('Invoice','invoiceId',payload.followUpId)
+              try { followUpNote=new groovy.json.JsonSlurper().parseText(followUp.nextAppointmentJson ?: '{}') } catch (Exception ignored) { fail('Select a valid follow-up.') }
+              if (followUp.patientId != patient.patientId || followUp.status == 'Cancelled' || followUp.nextAppointmentId || !(followUpNote instanceof Map) || !followUpNote.date || followUpNote.booked == true || followUpNote.time) fail('This follow-up is no longer waiting for a time. Refresh Appointments.')
+            }
+            if (payload.followUpDate && payload.followUpDate.toString() != followUpNote.date.toString()) fail('The follow-up date changed. Refresh Appointments before booking.')
+            if (query('Appointment').condition('patientId',patient.patientId).list().any { !(it.status in ['Cancelled','No show']) && (it.startsAt.toLocalDateTime().toLocalDate().toString() == followUpNote.date.toString() || it.followUpDate?.toString() == followUpNote.date.toString()) }) fail('This follow-up already has an appointment. Refresh Appointments.')
           }
           def fields=appointmentFields(patient.patientId,payload.doctorUserId,payload.startsAt,action == 'appointment.reschedule' ? payload.appointmentId : null)
           fields.reason=text('reason',500)
           if (action == 'appointment.reschedule') {
             def appt = get('Appointment','appointmentId',payload.appointmentId)
             if (appt.status != 'Booked' || appt.patientId != patient.patientId) fail('Only a booked appointment can be rescheduled.')
+            // Preserve reminder coverage for bookings made before follow-up links existed.
+            def priorDay=java.sql.Date.valueOf(appt.startsAt.toLocalDateTime().toLocalDate())
+            if (!appt.followUpDate && query('Visit').condition('patientId',patient.patientId).condition('followUp',priorDay).count()>0) fields.followUpDate=priorDay
             appt.setAll(fields).update(); target = appt.appointmentId
           } else {
+            if (followUpNote) fields.followUpDate=date(followUpNote.date)
+            else {
+              def day=java.sql.Date.valueOf(fields.startsAt.toLocalDateTime().toLocalDate())
+              if (query('Visit').condition('patientId',patient.patientId).condition('followUp',day).count()>0) fields.followUpDate=day
+            }
             target=id(); create('Appointment',fields+[appointmentId:target,status:'Booked',createdAt:now])
             if (followUp) {
               def doctor=get('Membership','userId',fields.doctorUserId)
@@ -523,7 +549,7 @@
           if (existing) { target = existing.visitId; break }
           if (!(appt.status in ['Booked','Checked in'])) fail('This appointment cannot start a consultation.')
           if (appt.startsAt.toLocalDateTime().toLocalDate() != java.time.LocalDate.now()) fail('Start the consultation on the appointment date.')
-          target=id(); create('Visit',[visitId:target,patientId:appt.patientId,appointmentId:appt.appointmentId,doctorUserId:appt.doctorUserId,status:'In progress',startedAt:now])
+          target=id(); create('Visit',[visitId:target,patientId:appt.patientId,appointmentId:appt.appointmentId,doctorUserId:appt.doctorUserId,status:'In progress',revision:1,startedAt:now])
           appt.status='In consultation'; appt.update()
           break
         }
@@ -531,7 +557,9 @@
           def visit = get('Visit','visitId',payload.visitId)
           if (role == 'DOCTOR' && visit.doctorUserId != ec.user.userId) fail('Only the treating doctor can edit this consultation.')
           if (visit.status != 'In progress') fail('Completed visits are locked. Add an amendment instead.')
-          def fields = [:]
+          int revision=(visit.revision ?: 1) as int
+          if (payload.revision?.toString() != revision.toString()) fail('This consultation changed. Your entries are kept here. Copy any unsaved notes, then refresh and reopen the latest consultation before saving.')
+          def fields = [revision:revision+1]
           ['complaints','history','allergies','vitals','diagnosis','prescription','plan'].each { fields[it]=text(it,10000) }
           fields.followUp = payload.followUp ? date(payload.followUp) : null
           if (payload.complete == true) {

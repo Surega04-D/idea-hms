@@ -7,6 +7,7 @@
     <field name="startsAt" type="date-time"/>
     <field name="endsAt" type="date-time"/>
     <field name="reason" type="text-medium"/>
+    <field name="followUpDate" type="date"/>
     <field name="status" type="text-short" default="'Booked'"/>
     <field name="createdAt" type="date-time"/>
     <relationship type="one" related="idea.hms.Patient"/>

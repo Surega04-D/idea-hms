@@ -25,7 +25,7 @@ One patient record is reused for every future visit. Edit demographic details fr
 
 Open Queue → Add patient. Choose an existing patient or Register new patient, then Give token. The patient joins the end of today's queue; token numbers restart each day.
 
-Call next displays the next patient's token and name. When that patient finishes, choose Done, then Call next again. Queue registration uses the same full patient form as Patients. Arrival and call times are recorded automatically, and waiting duration updates live. Choose Walk-in or link today’s Appointment when adding an existing patient. Appointment check-in also gives a token automatically. Open Records to review daily walk-ins, appointment arrivals and completed visits, or choose an earlier date.
+Call next displays the next patient's token and name. When that patient finishes, choose Done, then Call next again. If the called patient is absent, choose Not here to skip them without counting a completed visit. Queue registration uses the same full patient form as Patients. Arrival and call times are recorded automatically, and waiting duration updates live. Choose Walk-in or link today’s Appointment when adding an existing patient. Appointment check-in also gives a token automatically. A token linked to one appointment cannot be reassigned to another while active. Open Records to review daily walk-ins, appointment arrivals and completed visits, or choose an earlier date.
 
 ## Appointments
 
@@ -40,6 +40,21 @@ Reception can check in a patient, reschedule a booked appointment, cancel or mar
 On the appointment date, the assigned doctor selects Start visit. The owner may also start it. One appointment has one consultation.
 
 Record presenting complaints, relevant history, allergies, vitals, diagnosis, prescription/treatment, plan/advice and optional follow-up date. Save draft while consulting. Complete visit requires complaints and diagnosis, completes the appointment and locks the original clinical record.
+
+Draft saves and completion check the revision opened by the editor. If someone
+else saved first, the stale save is rejected and typed notes remain in the drawer
+for copying before refreshing and reopening the latest record. Completed notes
+remain locked. A draft containing only a follow-up date still shows that date in
+clinical history.
+
+Consultation follow-up dates also appear in Appointments as Time not set. Staff
+with Appointment Manage access can choose Set time and book a real slot. Reception
+sees scheduling fields without clinical notes. Reminders from consultations and
+bills are grouped by patient/date. A linked or same-day booking covers the reminder;
+moving it preserves that coverage without changing the original clinical record.
+Cancelling or marking that booking No show releases the clinical reminder again.
+Changing a draft's follow-up date does not cancel an existing booking; manage
+booked times in Appointments.
 
 Open the patient's Visits & clinical history tab for previous records. The treating doctor or owner can add a dated amendment to a completed visit; the original record stays unchanged. Prescriptions here are documentation, without inventory/dispensing or drug interaction decision support.
 
