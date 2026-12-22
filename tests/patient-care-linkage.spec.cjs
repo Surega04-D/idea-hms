@@ -167,7 +167,7 @@ test('patient details show dated treatment work and every visit file without an 
  await page.locator('#clinical-file').setInputFiles({name:'QA first Xray.png',mimeType:'image/png',buffer:readFileSync(path.join(__dirname,'fixtures','clinical-valid.png'))});await expect(page.locator('#clinical-upload-status')).toHaveText('File saved.');await page.getByRole('button',{name:'Complete visit',exact:true}).click();await expect(page.getByText('QA RC access and dressing',{exact:true})).toBeVisible();
  const second=await start(p);ok(await upload(second,'QA second Xray.png'));ok(await complete(second,{treatments:[{rowId:crypto.randomUUID(),name:'RP',quantity:1,unit:'procedure',workDone:'QA RP work actually performed',billable:false}]}));
  await page.goto(baseURL+'/#/patients/'+p+'/profile');await page.reload();const history=page.locator('.patient-care-history');await expect(history).toContainText('QA pain reported that day');await expect(history).toContainText('QA RC access and dressing');await expect(history).toContainText('QA RP work actually performed');await expect(history.getByRole('link',{name:'X-ray · QA first Xray.png'})).toBeVisible();await expect(history.getByRole('link',{name:'X-ray · QA second Xray.png'})).toBeVisible();await expect(history.locator('.visit-card')).toHaveCount(2);
- await expect.poll(()=>page.locator('.app-shell').evaluate(el=>el.getBoundingClientRect().left>=document.querySelector('.sidebar').getBoundingClientRect().right-1)).toBe(true);
+ await expect.poll(()=>page.locator('.app-shell').evaluate(el=>el.getBoundingClientRect().left>=document.querySelector('.sidebar').getBoundingClientRect().width-1)).toBe(true);
  await page.screenshot({path:'.local/patient-care-history.png',fullPage:true});
 });
 
