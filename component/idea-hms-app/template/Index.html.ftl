@@ -8,10 +8,10 @@
   <meta name="description" content="idea HMS — a simpler day at your clinic. Patients, appointments, clinical history and billing by Ideastone Technologies.">
   <title>idea HMS · Clinic workspace</title>
   <link rel="icon" type="image/svg+xml" href="/assets/diamond.svg">
-  <link rel="stylesheet" href="/assets/app.css?v=0.2.0-queue1">
+  <link rel="stylesheet" href="/assets/app.css?v=0.2.0-sop1">
   <link rel="stylesheet" href="/assets/refresh.css?v=0.2.0-menu3">
   <link rel="stylesheet" href="/assets/auth.css?v=0.2.0-care-login3">
-  <script type="module" src="/assets/app.js?v=0.2.0-clinical2"></script>
+  <script type="module" src="/assets/app.js?v=0.2.0-sop1"></script>
 </head>
 <body>
   <div id="boot" class="boot"><idea-loader class="large" aria-label="Loading"></idea-loader><p>Opening your clinic workspace…</p></div>

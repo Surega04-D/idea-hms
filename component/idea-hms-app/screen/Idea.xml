@@ -109,5 +109,46 @@
       }
     ]]></script></actions><default-response type="none"/>
   </transition>
+  <transition name="attachment-upload" method="post" begin-transaction="false">
+    <actions><script><![CDATA[
+      ec.web.response.setHeader('Cache-Control','no-store')
+      if (!ec.user.userId) { ec.web.response.setStatus(401); ec.web.sendJsonResponse(groovy.json.JsonOutput.toJson([ok:false,error:'Please sign in.'])); return }
+      try {
+        def request=ec.web.requestParameters
+        if (!(request.payload instanceof Map)) throw new IllegalArgumentException('Invalid request.')
+        def out=ec.service.sync().name('idea.ClinicServices.execute#Action').parameters([action:'attachment.save',payload:request.payload,requestKey:request.requestKey]).call()
+        if (ec.message.hasError() || !out?.result) {
+          String message=ec.web.request.getAttribute('ideaPublicError') ?: 'The operation could not be completed. Refresh and try again.'
+          ec.message.clearAll(); ec.web.response.setStatus(400); ec.web.sendJsonResponse(groovy.json.JsonOutput.toJson([ok:false,error:message])); return
+        }
+        ec.message.clearAll()
+        ec.web.sendJsonResponse(out.result)
+      } catch (Exception error) {
+        String message=error.message ?: 'The operation could not be completed.'
+        def cause=error
+        for (int i=0; cause.cause && i<10; i++) cause=cause.cause
+        if (cause instanceof IllegalArgumentException) message=cause.message
+        else message='The operation could not be completed. Refresh and try again.'
+        ec.message.clearAll(); ec.web.response.setStatus(400); ec.web.sendJsonResponse(groovy.json.JsonOutput.toJson([ok:false,error:message]))
+      }
+    ]]></script></actions><default-response type="none"/>
+  </transition>
+  <transition name="attachment" read-only="true" begin-transaction="false">
+    <actions><script><![CDATA[
+      ec.web.response.setHeader('Cache-Control','no-store')
+      ec.web.response.setHeader('X-Content-Type-Options','nosniff')
+      if(!ec.user.userId){ec.web.response.setStatus(401);return}
+      try {
+        def out=ec.service.sync().name('idea.ClinicalWorkflowServices.get#Attachment').parameters([attachmentId:ec.web.requestParameters.attachmentId]).call()
+        if(ec.message.hasError() || !out?.file)throw new IllegalArgumentException('File unavailable')
+        def file=out.file
+        byte[] bytes=java.util.Base64.decoder.decode(file.dataBase64)
+        ec.web.response.setContentType(file.contentType)
+        ec.web.response.setHeader('Content-Disposition',(file.contentType=='application/pdf'?'attachment':'inline')+'; filename="'+file.fileName+'"')
+        ec.web.response.setContentLength(bytes.length)
+        ec.web.response.outputStream.write(bytes)
+      }catch(Exception ignored){ec.message.clearAll();ec.web.response.setStatus(404)}
+    ]]></script></actions><default-response type="none"/>
+  </transition>
   <widgets><render-mode><text type="html" location="component://idea-hms-app/template/Index.html.ftl" template="true" no-boundary-comment="true"/></render-mode></widgets>
 </screen>

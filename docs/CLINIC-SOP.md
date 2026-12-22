@@ -1,0 +1,23 @@
+# Simple clinic SOP
+
+## One-time setup
+
+1. Add clinicians and their working hours in Clinic settings.
+2. Choose **In-house pharmacy**: No for prescription only, Yes when medicines are supplied at the clinic. New clinics start with No; existing clinics retain medicine billing.
+3. Save treatment names, units and rates in Treatments. Save medicine names and strengths/details in Medicines. For an in-house pharmacy, enter actual opening quantities with batch number and expiry, then add stock as new batches arrive.
+
+## Each patient
+
+1. Reception searches for the patient, or registers them with name, birth date, sex and phone. Optional Health history captures patient-reported conditions, prior treatments/issues, allergies, current medicines, operations and family history. Review and update it on return visits.
+2. Give the patient a token. **Call next** follows arrival order. The doctor chooses **Start visit** on the called patient. An appointment can also start a visit as before.
+3. Record the complaints and diagnosis. Use **Add treatment** to note the treatment, tooth/area, work done and next step. Untick **Add to bill** for a prepaid course or a free review. Optional medicines have dose, timing, duration, quantity and instructions, entered by the clinician.
+4. Attach exported X-rays, before/after images or reports in the consultation. Choose the category and optional tooth/area. PNG, JPEG and PDF are supported, up to 10 MB per file and 30 files per visit. Patient, visit and date are linked automatically. Open an attachment to view the original; PDFs download. This is attachment storage, not image interpretation or direct machine import.
+5. Save a draft during consultation. **Complete visit**, with **Prepare bill for reception** ticked, locks the clinical record, closes its queue token and puts it in Billing's **Ready to bill** list. For no-charge reviews, untick preparation or let billing select **No bill needed**. Use amendments for corrections to completed clinical text. Archive an incorrect file with a reason; its original remains in storage.
+6. Reception chooses **Create bill** in Ready to bill. Treatment quantities come from the finished visit. Rates remain editable. With an in-house pharmacy, tick **Supply here** only for medicines actually supplied, then reduce the bill quantity if supplying less than prescribed. With an outside pharmacy, medicine charges and stock changes are disabled.
+7. Review items, payment/split payments and optional next appointment, then **Save bill**. Print the bill with its prescription, or print the prescription separately from clinical history. Draft bills do not reduce stock. Issued bills deduct unexpired batches; cancellation restores the original batches and returns allocated funds to patient advance.
+
+## Records and backup
+
+Each visit retains the intake history as it was when that visit started. Later profile changes do not rewrite old visits. Bills retain their structured prescription snapshot; private treatment notes and free-text legacy clinical notes do not print on bills. One active bill is allowed for each structured visit; cancelling it releases the preparation request for review.
+
+Attachments are stored as original bytes encoded in a separate database table, with metadata in a second table. Normal state responses carry metadata only, never image contents. Include the PostgreSQL database in the existing backup routine. Image storage increases backup size; monitor database disk usage and test restores. There is no unattended folder watcher, machine integration or AI diagnosis in this workflow.

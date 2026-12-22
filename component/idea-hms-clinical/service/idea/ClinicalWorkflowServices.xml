@@ -1,0 +1,169 @@
+<services>
+  <service verb="validate" noun="VisitDetails" authenticate="anonymous-all" allow-remote="false">
+    <in-parameters><parameter name="visitId" required="true"/><parameter name="payload" type="Map" required="true"/></in-parameters>
+    <out-parameters><parameter name="details" type="Map"/></out-parameters>
+    <actions><script><![CDATA[
+      def access=ec.service.sync().name('idea.SecurityServices.get#Access').call().membership
+      def fail={ String m -> ec.web?.request?.setAttribute('ideaPublicError',m); throw new IllegalArgumentException(m) }
+      if (!access.permissions?.contains('clinical.manage')) fail('Clinical Manage access is required.')
+      String org=access.organizationPartyId
+      def get={ String type,String key,value ->
+        def row=ec.entity.find('idea.hms.'+type).condition('organizationPartyId',org).condition(key,value).disableAuthz().useCache(false).one()
+        if (!row || row.organizationPartyId!=org) fail('Record not found in your clinic.')
+        row
+      }
+      def visit=get('Visit','visitId',visitId)
+      if (access.role=='DOCTOR' && visit.doctorUserId!=ec.user.userId) fail('Only the treating doctor can edit this consultation.')
+      def parse={ value -> value ? new groovy.json.JsonSlurper().parseText(value) : [] }
+      def text={ row,key,max -> String v=(row[key] ?: '').toString().trim(); if(v.length()>max) fail('Keep '+key+' within '+max+' characters.');v }
+      def qty={ value ->
+        try { def n=new BigDecimal((value==null ? '1' : value).toString()); if(n<=0 || n>10000 || n.scale()>2) fail('Use a quantity from 0.01 to 10,000 with up to two decimals.');n }
+        catch(Exception ignored){fail('Enter a valid quantity with up to two decimals.')}
+      }
+      def identifiers=[]
+      def prepare={ String input,String stored,boolean medicine ->
+        def rows=payload.containsKey(input) ? payload[input] : parse(visit[stored])
+        if (!(rows instanceof List) || rows.size()>30) fail('Use up to 30 '+input+' rows.')
+        rows.collect { row ->
+          if (!(row instanceof Map)) fail('Check the '+input+' rows.')
+          String rowId=row.rowId?.toString() ?: UUID.randomUUID().toString()
+          if (!(rowId ==~ /[a-fA-F0-9-]{36}/) || identifiers.contains(rowId)) fail('Each clinical row must have a different identifier.')
+          identifiers.add(rowId)
+          def service=row.serviceId ? get('ServiceDefinition','serviceId',row.serviceId) : null
+          if (service && (service.catalogueType ?: 'service') != (medicine ? 'medicine' : 'service')) fail('Choose an item from the correct catalogue.')
+          String name=service ? service.name : text(row,medicine?'medicineName':'name',200)
+          if (!name) fail(medicine?'Enter a medicine name.':'Enter a treatment name.')
+          def result=[rowId:rowId,serviceId:service?.serviceId,quantity:qty(row.quantity),unit:service?.unit ?: (text(row,'unit',30) ?: (medicine?'tablet':'procedure'))]
+          if (medicine) {
+            result+=[medicineName:name,strength:text(row,'strength',200),dose:text(row,'dose',200),frequency:text(row,'frequency',200),duration:text(row,'duration',200),instructions:text(row,'instructions',1000)]
+            if (payload.complete==true && (!result.dose || !result.frequency || !result.duration)) fail('Add dose, timing and duration for each prescribed medicine.')
+          } else {
+            if (row.billable!=null && !(row.billable instanceof Boolean)) fail('Choose whether to add a treatment to the bill.')
+            result+=[name:name,tooth:text(row,'tooth',30),workDone:text(row,'workDone',5000),nextStep:text(row,'nextStep',2000),billable:service && row.billable!=false]
+            if (payload.complete==true && !result.workDone) fail('Record the work done for each treatment before finishing.')
+          }
+          result
+        }
+      }
+      details=[treatmentsJson:groovy.json.JsonOutput.toJson(prepare('treatments','treatmentsJson',false)),medicationsJson:groovy.json.JsonOutput.toJson(prepare('medications','medicationsJson',true))]
+      if (payload.prepareBill!=null && !(payload.prepareBill instanceof Boolean)) fail('Choose whether to prepare a bill.')
+    ]]></script></actions>
+  </service>
+  <service verb="get" noun="BillSource" authenticate="anonymous-all" allow-remote="false">
+    <in-parameters><parameter name="visitId" required="true"/><parameter name="patientId" required="true"/><parameter name="invoiceId"/><parameter name="validateBill" type="Boolean"/></in-parameters>
+    <out-parameters><parameter name="source" type="Map"/></out-parameters>
+    <actions><script><![CDATA[
+      def access=ec.service.sync().name('idea.SecurityServices.get#Access').call().membership
+      def fail={ String m -> ec.web?.request?.setAttribute('ideaPublicError',m);throw new IllegalArgumentException(m) }
+      if (!access.permissions?.contains('billing.view')) fail('Billing View access is required.')
+      String org=access.organizationPartyId
+      def find={ String type -> ec.entity.find('idea.hms.'+type).condition('organizationPartyId',org).disableAuthz().useCache(false) }
+      def visit=find('Visit').condition('visitId',visitId).one()
+      if (!visit || visit.organizationPartyId!=org || visit.patientId!=patientId) fail('The selected visit belongs to another patient or clinic.')
+      def request=find('VisitBillRequest').condition('visitId',visitId).one()
+      if (request && request.organizationPartyId!=org) fail('Billing request not found in your clinic.')
+      boolean structured=(visit.treatmentsJson && !new groovy.json.JsonSlurper().parseText(visit.treatmentsJson).isEmpty()) || (visit.medicationsJson && !new groovy.json.JsonSlurper().parseText(visit.medicationsJson).isEmpty())
+      if (validateBill!=false && (request || structured) && find('Invoice').condition('visitId',visitId).list().any { it.status!='Cancelled' && it.invoiceId!=invoiceId }) fail('This visit already has a bill. Open that bill instead.')
+      if ((request || structured) && visit.status!='Completed') fail('Finish the consultation before billing it.')
+      def parse={ value -> value ? new groovy.json.JsonSlurper().parseText(value) : [] }
+      def treatments=parse(visit.treatmentsJson).findAll { it.billable==true && it.serviceId }.collect { [sourceRowId:it.rowId,sourceRowKind:'treatment',serviceId:it.serviceId,quantity:it.quantity,name:it.name,unit:it.unit] }
+      def medications=parse(visit.medicationsJson).collect { it.subMap(['rowId','serviceId','medicineName','strength','dose','frequency','duration','instructions','quantity','unit']) }
+      def doctor=find('Membership').condition('userId',visit.doctorUserId).one()
+      if (doctor && doctor.organizationPartyId!=org) fail('Doctor not found in your clinic.')
+      def prescription=visit.status=='Completed' && medications ? [doctorName:doctor?.displayName ?: 'Clinician',date:visit.completedAt,medicines:medications] : null
+      source=[visitId:visitId,patientId:patientId,status:request?.status,treatments:treatments,medications:medications,rows:treatments+medications.collect { [sourceRowId:it.rowId,sourceRowKind:'medicine',serviceId:it.serviceId,quantity:it.quantity,name:it.medicineName,unit:it.unit] },prescriptionJson:prescription ? groovy.json.JsonOutput.toJson(prescription) : null]
+    ]]></script></actions>
+  </service>
+  <service verb="get" noun="Context" authenticate="anonymous-all" allow-remote="false">
+    <out-parameters><parameter name="clinicalContext" type="Map"/></out-parameters>
+    <actions><script><![CDATA[
+      def access=ec.service.sync().name('idea.SecurityServices.get#Access').call().membership
+      String org=access.organizationPartyId
+      boolean clinical=access.permissions.contains('clinical.view'),billing=access.permissions.contains('billing.view')
+      def rows={ String type -> ec.entity.find('idea.hms.'+type).condition('organizationPartyId',org).disableAuthz().useCache(false).list() }
+      def catalogue=clinical ? rows('ServiceDefinition').findAll { it.active=='Y' } : []
+      def fields=['serviceId','name','unit','description','catalogueType']
+      def requests=(clinical || billing) ? rows('VisitBillRequest') : []
+      def sources=[]
+      if (billing) requests.each { request ->
+        def out=ec.service.sync().name('idea.ClinicalWorkflowServices.get#BillSource').parameters([visitId:request.visitId,patientId:request.patientId,invoiceId:request.invoiceId,validateBill:false]).call().source
+        if(out) sources.add(out)
+      }
+      clinicalContext=[clinicalTreatments:catalogue.findAll { (it.catalogueType ?: 'service')=='service' }.collect { new LinkedHashMap(it).subMap(fields) },prescribingMedicines:catalogue.findAll { it.catalogueType=='medicine' }.collect { new LinkedHashMap(it).subMap(fields) },attachments:clinical ? rows('ClinicalAttachment').findAll { it.archived!='Y' }.collect { new LinkedHashMap(it).subMap(['attachmentId','patientId','visitId','fileName','contentType','byteSize','tooth','category','createdAt']) } : [],billRequests:requests.collect { row -> def item=new LinkedHashMap(row).subMap(['visitId','patientId','status','createdAt']);if(billing)item.invoiceId=row.invoiceId;item },billSources:sources]
+    ]]></script></actions>
+  </service>
+  <service verb="finish" noun="Visit" authenticate="anonymous-all" allow-remote="false">
+    <in-parameters><parameter name="visitId" required="true"/><parameter name="prepareBill" type="Boolean"/></in-parameters>
+    <actions><script><![CDATA[
+      def access=ec.service.sync().name('idea.SecurityServices.get#Access').call().membership
+      def fail={ String m -> ec.web?.request?.setAttribute('ideaPublicError',m);throw new IllegalArgumentException(m) }
+      if (!access.permissions.contains('clinical.manage')) fail('Clinical Manage access is required.')
+      String org=access.organizationPartyId
+      def find={String type -> ec.entity.find('idea.hms.'+type).condition('organizationPartyId',org).disableAuthz().useCache(false)}
+      def visit=find('Visit').condition('visitId',visitId).one()
+      if(!visit || visit.organizationPartyId!=org || visit.status!='Completed')fail('Finish a valid consultation.')
+      if(access.role=='DOCTOR' && visit.doctorUserId!=ec.user.userId)fail('Only the treating doctor can finish this consultation.')
+      boolean wanted=prepareBill==true
+      if(prepareBill==null) wanted=(visit.treatmentsJson && new groovy.json.JsonSlurper().parseText(visit.treatmentsJson).any { it.billable }) || (visit.medicationsJson && !new groovy.json.JsonSlurper().parseText(visit.medicationsJson).isEmpty())
+      if(wanted && !find('VisitBillRequest').condition('visitId',visitId).list()) ec.entity.makeValue('idea.hms.VisitBillRequest').setAll([visitId:visitId,organizationPartyId:org,patientId:visit.patientId,status:'Ready',createdAt:ec.user.nowTimestamp]).create()
+      if(visit.queueEntryId){
+        def entry=find('QueueEntry').condition('queueEntryId',visit.queueEntryId).forUpdate(true).one()
+        if(!entry || entry.organizationPartyId!=org || entry.patientId!=visit.patientId)fail('Queue entry not found in your clinic.')
+        if(entry.status in ['Waiting','Called']) {entry.status='Completed';entry.finishedAt=ec.user.nowTimestamp;if(!entry.calledAt)entry.calledAt=visit.startedAt;entry.update()}
+      }
+    ]]></script></actions>
+  </service>
+  <service verb="save" noun="Attachment" authenticate="anonymous-all" allow-remote="false">
+    <in-parameters><parameter name="payload" type="Map" required="true"/></in-parameters>
+    <out-parameters><parameter name="attachmentId"/></out-parameters>
+    <actions><script><![CDATA[
+      def access=ec.service.sync().name('idea.SecurityServices.get#Access').call().membership
+      def fail={String m -> ec.web?.request?.setAttribute('ideaPublicError',m);throw new IllegalArgumentException(m)}
+      if(!access.permissions.contains('clinical.manage'))fail('Clinical Manage access is required to upload files.')
+      String org=access.organizationPartyId
+      def visit=ec.entity.find('idea.hms.Visit').condition('organizationPartyId',org).condition('visitId',payload.visitId).disableAuthz().useCache(false).one()
+      if(!visit || visit.organizationPartyId!=org)fail('Visit not found in your clinic.')
+      if(visit.status!='In progress')fail('Upload files while the consultation is in progress.')
+      if(access.role=='DOCTOR' && visit.doctorUserId!=ec.user.userId)fail('Only the treating doctor can upload to this consultation.')
+      if(ec.entity.find('idea.hms.ClinicalAttachment').condition('organizationPartyId',org).condition('visitId',visit.visitId).disableAuthz().count()>=30)fail('Use up to 30 files per visit.')
+      String data=(payload.dataBase64 ?: '').toString()
+      if(!data || data.length()>13981016)fail('Choose an image or PDF up to 10 MB.')
+      byte[] bytes
+      try {bytes=java.util.Base64.decoder.decode(data)} catch(Exception ignored){fail('Choose a valid image or PDF file.')}
+      if(!bytes.length || bytes.length>10485760)fail('Choose a file up to 10 MB.')
+      String mime
+      if(bytes.length>=8 && (bytes[0]&255)==137 && new String(bytes,1,3,'US-ASCII')=='PNG')mime='image/png'
+      else if(bytes.length>=3 && (bytes[0]&255)==255 && (bytes[1]&255)==216 && (bytes[2]&255)==255)mime='image/jpeg'
+      else if(bytes.length>=10 && new String(bytes,0,5,'US-ASCII')=='%PDF-' && new String(bytes,Math.max(0,bytes.length-2048),Math.min(2048,bytes.length),'US-ASCII').contains('%%EOF'))mime='application/pdf'
+      else fail('Use PNG, JPEG or PDF. Other file types are not accepted.')
+      if(mime.startsWith('image/')){
+        def stream=javax.imageio.ImageIO.createImageInputStream(new java.io.ByteArrayInputStream(bytes))
+        def reader
+        try {def readers=javax.imageio.ImageIO.getImageReaders(stream);if(!readers.hasNext())fail('The image cannot be read. Export it again.');reader=readers.next();reader.setInput(stream);long w=reader.getWidth(0),h=reader.getHeight(0);if(w<1 || h<1 || w>20000 || h>20000 || w*h>50000000L)fail('The image dimensions are too large. Use an exported image up to 50 megapixels.')}
+        finally {reader?.dispose();stream?.close()}
+      }
+      String name=(payload.fileName ?: 'X-ray').toString().replaceAll(/[\p{Cntrl}]/,'').trim()
+      if(!name || name.length()>200)fail('Use a file name up to 200 characters.')
+      String tooth=(payload.tooth ?: '').toString().trim(),category=(payload.category ?: 'X-ray').toString()
+      if(tooth.length()>30 || !(category in ['X-ray','Before','After','Report']))fail('Check the file category and tooth/area.')
+      attachmentId=UUID.randomUUID().toString()
+      ec.entity.makeValue('idea.hms.ClinicalAttachment').setAll([attachmentId:attachmentId,organizationPartyId:org,patientId:visit.patientId,visitId:visit.visitId,fileName:name,contentType:mime,byteSize:bytes.length,tooth:tooth,category:category,archived:'N',createdAt:ec.user.nowTimestamp,createdBy:ec.user.userId]).create()
+      ec.entity.makeValue('idea.hms.ClinicalAttachmentData').setAll([attachmentId:attachmentId,organizationPartyId:org,dataBase64:java.util.Base64.encoder.encodeToString(bytes)]).create()
+    ]]></script></actions>
+  </service>
+  <service verb="get" noun="Attachment" authenticate="anonymous-all" allow-remote="false">
+    <in-parameters><parameter name="attachmentId" required="true"/></in-parameters>
+    <out-parameters><parameter name="file" type="Map"/></out-parameters>
+    <actions><script><![CDATA[
+      def access=ec.service.sync().name('idea.SecurityServices.get#Access').call().membership
+      if(!access.permissions?.contains('clinical.view'))throw new IllegalArgumentException('Clinical View access is required.')
+      String org=access.organizationPartyId
+      def get={String type -> def row=ec.entity.find('idea.hms.'+type).condition('organizationPartyId',org).condition('attachmentId',attachmentId).disableAuthz().useCache(false).one();if(!row || row.organizationPartyId!=org)throw new IllegalArgumentException('File not found.');row}
+      def attachment=get('ClinicalAttachment')
+      if(attachment.archived=='Y')throw new IllegalArgumentException('This file is archived.')
+      def data=get('ClinicalAttachmentData')
+      ec.entity.makeValue('idea.hms.AuditEvent').setAll([auditEventId:UUID.randomUUID().toString(),organizationPartyId:org,userId:ec.user.userId,action:'clinical.attachment.read',targetId:attachmentId,createdAt:ec.user.nowTimestamp]).create()
+      file=[dataBase64:data.dataBase64,contentType:attachment.contentType,fileName:'clinical-'+attachmentId+(attachment.contentType=='image/png'?'.png':attachment.contentType=='image/jpeg'?'.jpg':'.pdf')]
+    ]]></script></actions>
+  </service>
+</services>

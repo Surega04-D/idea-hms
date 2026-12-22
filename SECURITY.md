@@ -42,3 +42,12 @@ Report security issues privately to the repository owner. Do not place patient d
 ## Tenant signup
 
 Owner email is the tenant sign-in username. The registration flow follows Zenith's workspace/owner provisioning pattern. Email verification delivery, subscription charging and tenant DNS routing are not configured by this change; configure these before making corresponding commercial or verified-email claims. See docs/TENANTS.md.
+
+Clinical SOP records use the same clinic lock, permission checks and request-key
+ledger as other mutations. Health history is readable by Clinical View or Patient
+Manage; Billing View alone receives only structured prescription/billing data.
+Treatment work notes, health snapshots and file contents are excluded from the
+billing projection. Attachment downloads independently require Clinical View and
+verify clinic ownership. Downloads are audited by attachment identifier, use
+no-store/nosniff and a generated safe filename; PDFs are download-only. Attachment
+archives retain original bytes and a reason. Completed clinical notes remain locked.

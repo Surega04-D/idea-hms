@@ -47,7 +47,7 @@
       String org=UUID.randomUUID().toString()
       def account=ec.service.sync().name('org.moqui.impl.UserServices.create#UserAccount').disableAuthz().parameters([username:email,emailAddress:email,userFullName:ownerName,newPassword:password,newPasswordVerify:password,requirePasswordChange:'N']).call()
       if (ec.message.hasError() || !account?.userId) fail('The owner account could not be created. Check your details and try again.')
-      ec.entity.makeValue('idea.hms.Clinic').setAll([organizationPartyId:org,name:name,phone:phone,ownerUserId:account.userId,nextPatient:1,nextInvoice:1,nextReceipt:1]).create()
+      ec.entity.makeValue('idea.hms.Clinic').setAll([organizationPartyId:org,name:name,phone:phone,ownerUserId:account.userId,pharmacyEnabled:'N',nextPatient:1,nextInvoice:1,nextReceipt:1]).create()
       ec.entity.makeValue('idea.hms.Membership').setAll([organizationPartyId:org,userId:account.userId,role:'OWNER',displayName:ownerName,active:'Y']).create()
       String tenantId=UUID.randomUUID().toString()
       ec.entity.makeValue('idea.hms.Tenant').setAll([tenantId:tenantId,organizationPartyId:org,workspaceCode:workspace.canonical,ownerUserId:account.userId,ownerEmail:email,status:'Active',createdAt:ec.user.nowTimestamp,signupKey:requestKey,signupSession:sessionHash]).create()
