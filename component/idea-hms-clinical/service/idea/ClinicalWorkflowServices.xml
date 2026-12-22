@@ -221,4 +221,35 @@
       file=[dataBase64:data.dataBase64,contentType:attachment.contentType,fileName:'clinical-'+attachmentId+(attachment.contentType=='image/png'?'.png':attachment.contentType=='image/jpeg'?'.jpg':'.pdf')]
     ]]></script></actions>
   </service>
+  <service verb="transcribe" noun="Speech" authenticate="anonymous-all" allow-remote="false" transaction="ignore">
+    <in-parameters><parameter name="payload" type="Map" required="true"/></in-parameters>
+    <out-parameters><parameter name="result" type="Map"/></out-parameters>
+    <actions><script><![CDATA[
+      // Audio goes only to the clinic's own speech container. Neither audio nor text is stored or logged here.
+      def access=ec.service.sync().name('idea.SecurityServices.get#Access').call().membership
+      def fail={ String m -> ec.web?.request?.setAttribute('ideaPublicError',m); throw new IllegalArgumentException(m) }
+      if (!access.permissions?.contains('clinical.manage')) fail('Clinical Manage access is required.')
+      String base=System.getenv('IDEA_SPEECH_URL')
+      if (!base) fail('Speech to text is not set up on this server.')
+      String encoded=(payload.audioBase64 ?: '').toString(), language=(payload.language ?: '').toString()
+      if (!(language in ['','en','ta'])) fail('Choose Auto, English or Tamil.')
+      if (!encoded || encoded.length()>2700000) fail('Record up to one minute at a time.')
+      byte[] audio
+      try { audio=java.util.Base64.decoder.decode(encoded) } catch (IllegalArgumentException ignored) { fail('The recording could not be read.') }
+      int status=0; String body=null
+      try {
+        def connection=(HttpURLConnection) new URL(base+'/transcribe?language='+language).openConnection()
+        connection.requestMethod='POST'; connection.doOutput=true; connection.connectTimeout=5000; connection.readTimeout=170000
+        connection.setRequestProperty('Content-Type','audio/wav'); connection.setFixedLengthStreamingMode(audio.length)
+        connection.outputStream.withCloseable { it.write(audio) }
+        status=connection.responseCode
+        body=(status<400 ? connection.inputStream : connection.errorStream)?.getText('UTF-8')
+      } catch (IOException ignored) { fail('Speech to text is not available right now. Please type the note.') }
+      if (status==503) fail('Speech to text is busy. Try again in a moment.')
+      if (status==400) fail('The recording could not be used. Record up to one minute and try again.')
+      if (status!=200) fail('Speech to text is not available right now. Please type the note.')
+      def heard=new groovy.json.JsonSlurper().parseText(body)
+      result=[ok:true,text:heard.text ?: '',language:heard.language ?: '']
+    ]]></script></actions>
+  </service>
 </services>

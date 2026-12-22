@@ -10,7 +10,7 @@ for path in xml_files:
     for service in document.findall(".//service"):
         assert service.get("allow-remote") == "false", f"Remote service exposure: {path}"
     for transition in document.findall(".//transition"):
-        if transition.get("name") in {"login", "logout", "action", "signup", "workspace", "attachment-upload"}:
+        if transition.get("name") in {"login", "logout", "action", "signup", "workspace", "attachment-upload", "speech"}:
             assert transition.get("method") == "post", f"Mutation must use POST: {path}"
             assert transition.get("require-session-token") != "false", f"CSRF disabled: {path}"
     for script in document.findall(".//script"):
