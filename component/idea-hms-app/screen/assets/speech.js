@@ -107,9 +107,11 @@ export function initSpeech({ api, enabled }) {
       const row = document.createElement("div");
       row.className = "speech-row full";
       row.innerHTML = '<button type="button" class="btn small" aria-pressed="false">Speak</button><select><option value="">Auto</option><option value="en">English</option><option value="ta">தமிழ்</option></select><span class="muted small" role="status"></span>';
-      row.querySelector("button").setAttribute("aria-label", `Speak or stop: ${name}`);
+      // A title describes which note this is without repeating the note's own label.
+      row.querySelector("button").title = name.trim();
       const language = row.querySelector("select");
-      language.setAttribute("aria-label", `Spoken language: ${name}`);
+      language.setAttribute("aria-label", "Spoken language");
+      language.title = name.trim();
       language.value = localStorage.getItem("idea-speech-language") || "";
       language.addEventListener("change", () => localStorage.setItem("idea-speech-language", language.value));
       row.querySelector("button").addEventListener("click", () => active?.row === row ? stop(active) : start(row, note));

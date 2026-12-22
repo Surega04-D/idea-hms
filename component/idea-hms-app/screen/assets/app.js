@@ -1,6 +1,6 @@
 import { createClinicalWorkflow } from "./clinical.js?v=0.2.0-patient-files1";
 // idea HMS: a small Moqui-backed clinic workspace. All records come from the server.
-import { initSpeech } from "./speech.js?v=0.2.0-speech1";
+import { initSpeech } from "./speech.js?v=0.2.0-speech2";
 import "./loading.js?v=0.2.0-r1";
 import { createAuthViews } from "./auth-ui.js?v=0.2.0-workflow-repairs1";
 const $ = (s, root = document) => root.querySelector(s);
