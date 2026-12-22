@@ -40,7 +40,7 @@
       def visitRecords = clinical || has('appointments.view') ? rows('Visit') : []
       def visits = clinical ? visitRecords.collect { clean(it,['visitId','patientId','appointmentId','doctorUserId','status','revision','queueEntryId','healthSnapshotJson','treatmentsJson','medicationsJson','complaints','history','allergies','vitals','diagnosis','prescription','plan','followUp','startedAt','completedAt']) } : []
       visits.each { it.revision=(it.revision ?: 1) as int }
-      def amendments = clinical ? rows('VisitAmendment').collect { clean(it,['amendmentId','visitId','userId','note','createdAt']) } : []
+      def amendments = clinical ? rows('VisitAmendment').collect { clean(it,['amendmentId','visitId','invoiceId','userId','note','createdAt']) } : []
       def catalogue = billing || has('treatments.view') || has('medicines.view') ? rows('ServiceDefinition') : []
       def catalogueFields=['serviceId','catalogueType','name','unit','description','unitPrice','active','updatedAt']
       def services = catalogue.findAll { (it.catalogueType ?: 'service') == 'service' && (has('treatments.view') || (billing && it.active == 'Y')) }.collect { clean(it,catalogueFields) }
@@ -57,7 +57,9 @@
       def medicineBatches=has('medicines.view') ? stockBatches.collect { clean(it,['batchId','serviceId','batchNumber','expiryDate','unit','openingQuantity','onHand','createdAt']) } : []
       def charges = billing ? rows('ChargeItem') : []
       def billingRecords = billing || has('appointments.view') ? rows('Invoice') : []
+      def careRecords=(clinical || billing) ? rows('BillCareRecord') : []
       def invoices = billing ? billingRecords : []
+      invoices.each { it.hasCareRecord=careRecords.any { r -> r.invoiceId==it.invoiceId } }
       invoices.each { inv ->
         inv.draftVersion=(inv.draftVersion ?: 1) as int
         def note
@@ -101,6 +103,7 @@
           }.findAll { it }.sort { a,b -> (a.expiryDate <=> b.expiryDate) ?: (a.batchNumber <=> b.batchNumber) }
         }
       }
+      if(!clinical)lines.each { it.remove('tooth');it.remove('workDone') }
       def receipts = billing ? rows('Receipt') : []
       def allocations = billing ? rows('Allocation').findAll { it.active != 'N' } : []
       def refunds = billing ? rows('Refund') : []
@@ -117,7 +120,7 @@
         balances[p.patientId] = [billed:gross,paid:paid,received:received,due:gross-paid,advance:received-paid,billable:sum(charges.findAll { it.patientId == p.patientId && it.status == 'Billable' }),draft:invoices.findAll { it.patientId == p.patientId && it.status == 'Draft' }.sum { it.total ?: BigDecimal.ZERO } ?: BigDecimal.ZERO]
       }
       invoices.each { inv -> inv.paid = sum(allocations.findAll { it.invoiceId == inv.invoiceId }); inv.due = inv.status == 'Issued' ? inv.total-inv.paid : BigDecimal.ZERO }
-      result = [ok:true,mode:'clinic',user:[userId:ec.user.userId,name:access.displayName,role:access.role,permissions:access.permissions,isPlatformAdmin:access.isPlatformAdmin],clinic:clean(new LinkedHashMap(clinic),['name','phone','address','description','clinicType','pincode','gstNumber','pharmacyEnabled']),patients:patients,members:members,memberNames:memberNames,appointments:appointments,queue:queue,queueDate:queueDate.toString(),queueRecords:queueRecords,queueRecordDate:recordDay.toString(),queueSummary:queueSummary,serverNow:queueNow,followUps:followUps,visits:visits,amendments:amendments,schedules:has('appointments.view') || access.role == 'OWNER' ? rows('DoctorSchedule') : [],services:services,medicines:medicines,medicineBatches:medicineBatches,charges:charges,invoices:invoices,lines:lines,receipts:receipts,refunds:refunds,balances:balances,
+      result = [ok:true,mode:'clinic',user:[userId:ec.user.userId,name:access.displayName,role:access.role,permissions:access.permissions,isPlatformAdmin:access.isPlatformAdmin],clinic:clean(new LinkedHashMap(clinic),['name','phone','address','description','clinicType','pincode','gstNumber','pharmacyEnabled']),patients:patients,members:members,memberNames:memberNames,appointments:appointments,queue:queue,queueDate:queueDate.toString(),queueRecords:queueRecords,queueRecordDate:recordDay.toString(),queueSummary:queueSummary,serverNow:queueNow,followUps:followUps,visits:visits,billCareRecords:clinical ? careRecords.collect { clean(it,['invoiceId','patientId','doctorUserId','recordedByUserId','recordedAt','treatmentsJson','medicationsJson','healthSnapshotJson']) } : [],amendments:amendments,schedules:has('appointments.view') || access.role == 'OWNER' ? rows('DoctorSchedule') : [],services:services,medicines:medicines,medicineBatches:medicineBatches,charges:charges,invoices:invoices,lines:lines,receipts:receipts,refunds:refunds,balances:balances,
         audit:access.role == 'OWNER' ? rows('AuditEvent').sort { a,b -> b.createdAt <=> a.createdAt }.take(100).collect { clean(it,['action','targetId','userId','createdAt']) } : []]
       result.putAll(ec.service.sync().name('idea.ClinicalWorkflowServices.get#Context').call().clinicalContext ?: [:])
       ec.entity.makeValue('idea.hms.AuditEvent').setAll([auditEventId:UUID.randomUUID().toString(),organizationPartyId:org,userId:ec.user.userId,action:clinical ? 'clinical.workspace.read' : 'workspace.read',createdAt:ec.user.nowTimestamp]).create()
@@ -148,7 +151,7 @@
       def actionPermissions=[
         'patient.save':'patients.manage',
         'appointment.book':'appointments.manage','appointment.reschedule':'appointments.manage','appointment.status':'appointments.manage','queue.join':'appointments.manage','queue.register':'appointments.manage','queue.callNext':'appointments.manage','queue.finish':'appointments.manage','queue.skip':'appointments.manage','queue.cancel':'appointments.manage',
-        'attachment.save':'clinical.manage','attachment.archive':'clinical.manage','visit.billDismiss':'billing.manage','visit.start':'clinical.manage','visit.save':'clinical.manage','visit.amend':'clinical.manage',
+        'attachment.save':'clinical.manage','attachment.archive':'clinical.manage','visit.billDismiss':'billing.manage','visit.start':'clinical.manage','visit.save':'clinical.manage','visit.amend':'clinical.manage','bill.care.amend':'clinical.manage',
         'service.save':'treatments.manage','service.status':'treatments.manage','medicine.save':'medicines.manage','medicine.status':'medicines.manage','medicine.stock.add':'medicines.manage',
         'charge.create':'billing.manage','charge.cancel':'billing.manage',
         'invoice.create':'billing.manage','invoice.checkout':'billing.manage','invoice.update':'billing.manage','invoice.issue':'billing.manage','receipt.create':'billing.manage','advance.apply':'billing.manage'
@@ -368,13 +371,29 @@
             if(sourceId){
               def source=sourceRows.find { it.sourceRowId==sourceId }
               if(!source || source.serviceId!=serviceId || seen.contains('source:'+sourceId))fail('Choose each item from this visit once.')
+              if(source.sourceRowKind=='medicine' && !serviceId)fail('Choose a saved medicine before supplying it from the clinic.')
               if(source.name!=description || source.unit!=unit)fail('The catalogue name or unit changed after this visit. Ask the clinician to review the item before billing it.')
               if(source.sourceRowKind=='treatment' && quantity!=new BigDecimal(source.quantity.toString()))fail('Treatment quantity must match the finished consultation.')
               if(source.sourceRowKind=='medicine' && quantity>new BigDecimal(source.quantity.toString()))fail('Supply only the prescribed quantity or less.')
               sourceKind=source.sourceRowKind;seen.add('source:'+sourceId)
             }
             // Store snapshots: later catalogue changes never rewrite existing draft or issued bills.
-            [sourceRowId:sourceId,sourceRowKind:sourceKind,serviceId:serviceId,catalogueType:catalogueType,description:description,unit:unit,catalogueUnitPrice:catalogueUnitPrice,unitPrice:price,quantity:quantity,amount:(price*quantity).setScale(2,java.math.RoundingMode.HALF_UP)]
+            def notes=[:]
+            if(action in ['invoice.create','invoice.checkout','invoice.update']){
+              def saved=line.invoiceLineId ? snapshots[line.invoiceLineId] : null
+              ['tooth':30,'workDone':5000].each { key,max ->
+                def raw=line.containsKey(key) ? line[key] : saved?.get(key)
+                if(raw!=null && !(raw instanceof String))fail('Check the treatment '+key+' field.')
+                String value=(raw ?: '').trim()
+                if(value.length()>max)fail('Keep '+key+' within '+max+' characters.')
+                if(value!=(saved?.get(key) ?: '') && !member.permissions.contains('clinical.manage'))fail('Clinical Manage access is required to change treatment notes.')
+                if(catalogueType=='medicine' && value)fail('Enter medicine instructions in the prescription section.')
+                if(sourceKind=='treatment' && value)fail('This treatment is already recorded in its visit. Add an amendment to that clinical record instead.')
+                notes[key]=value ?: null
+              }
+              if(saved && (saved.tooth || saved.workDone) && !member.permissions.contains('clinical.manage') && (serviceId!=saved.serviceId || description!=saved.description || unit!=saved.unit || quantity!=saved.quantity))fail('A clinician must review changes to a treatment with care notes.')
+            }
+            [sourceRowId:sourceId,sourceRowKind:sourceKind,serviceId:serviceId,catalogueType:catalogueType,description:description,unit:unit,catalogueUnitPrice:catalogueUnitPrice,unitPrice:price,quantity:quantity,amount:(price*quantity).setScale(2,java.math.RoundingMode.HALF_UP)]+notes
           }
       }
       // Reconcile every matching medicine line, not just rows carrying client source IDs.
@@ -678,6 +697,12 @@
           target=id(); create('VisitAmendment',[amendmentId:target,visitId:visit.visitId,userId:ec.user.userId,note:text('note',10000,true),createdAt:now])
           break
         }
+        case 'bill.care.amend': {
+          def record=get('BillCareRecord','invoiceId',payload.invoiceId)
+          if(role=='DOCTOR' && record.doctorUserId!=ec.user.userId)fail('Only the treating doctor can amend this care record.')
+          target=id();create('VisitAmendment',[amendmentId:target,invoiceId:record.invoiceId,userId:ec.user.userId,note:text('note',10000,true),createdAt:now])
+          break
+        }
         case 'service.save':
         case 'medicine.save': {
           String catalogueType=action == 'medicine.save' ? 'medicine' : 'service'
@@ -749,8 +774,18 @@
           def visitId=payload.containsKey('visitId') ? payload.visitId : (existing?.patientId == patient.patientId ? existing?.visitId : null)
           if (visitId) { def v = get('Visit','visitId',visitId); if (v.patientId != patient.patientId) fail('The selected visit belongs to another patient.') }
           def previousVisitId=existing?.visitId
-          def source=visitId ? ec.service.sync().name('idea.ClinicalWorkflowServices.get#BillSource').parameters([visitId:visitId,patientId:patient.patientId,invoiceId:existing?.invoiceId]).call().source : [:]
           def oldLines=editing ? query('InvoiceLine').condition('invoiceId',existing.invoiceId).list() : []
+          if(payload.containsKey('care') && !(payload.care instanceof Map))fail('Check the prescription fields.')
+          boolean hasNotes=(payload.lines instanceof List && payload.lines.any { it instanceof Map && (it.tooth || it.workDone) }) || oldLines.any { it.tooth || it.workDone }
+          if(existing && existing.patientId!=patient.patientId && (existing.careDraftJson || hasNotes)){
+            if(!member.permissions.contains('clinical.manage'))fail('A clinician must remove the care details before changing this patient.')
+            if(!payload.containsKey('care') || payload.care.medications || (payload.lines ?: []).any { it.tooth || it.workDone })fail("Clear the previous patient's treatment notes and prescription before changing patients.")
+          }
+          if(role=='DOCTOR' && existing?.careDraftJson && (payload.containsKey('care') || (payload.lines ?: []).any { it instanceof Map && (it.containsKey('tooth') || it.containsKey('workDone')) }) && new groovy.json.JsonSlurper().parseText(existing.careDraftJson).doctorUserId!=ec.user.userId)fail('Only the treating doctor can change these care details.')
+          def careResult=ec.service.sync().name('idea.BillingCareServices.prepare#Draft').parameters([provided:payload.containsKey('care') || (!existing?.careDraftJson && hasNotes),input:payload.care ?: [:],existingJson:existing?.patientId==patient.patientId ? existing?.careDraftJson : null,hasNotes:hasNotes]).call()
+          def care=careResult.care
+          if(visitId && care?.medications)fail('Use the linked prescription, or remove the saved prescription selection before entering new medicines.')
+          def source=visitId ? ec.service.sync().name('idea.ClinicalWorkflowServices.get#BillSource').parameters([visitId:visitId,patientId:patient.patientId,invoiceId:existing?.invoiceId]).call().source : (careResult.source ?: [:])
           def snapshots=oldLines.collectEntries { [(it.invoiceLineId):it] }
           def selectedCharges=[]
           def validated
@@ -764,6 +799,10 @@
             }
             if (payload.lines) validated.addAll(validateLines(payload.lines,snapshots,source.rows ?: []))
           } else { validated=validateLines(payload.lines,snapshots,source.rows ?: []) }
+          if(editing && !member.permissions.contains('clinical.manage') && oldLines.any { old -> (old.tooth || old.workDone) && !((payload.lines ?: []).any { it.invoiceLineId==old.invoiceLineId }) })fail('A clinician must review removal of a treatment with care notes.')
+          boolean clinicalNotes=validated.any { it.catalogueType!='medicine' && !it.sourceRowId && (it.tooth || it.workDone) }
+          if(!clinicalNotes && !care?.medications)care=null
+          if(clinicalNotes && !care)fail('A clinician must review these treatment notes.')
           validateBillSupply(validated,source ?: [:])
           if(clinic.pharmacyEnabled=='N' && validated.any { it.catalogueType=='medicine' })fail('Medicine charges are disabled for external prescriptions.')
           if (validated.size() > 30) fail('A bill can contain at most 30 items in total.')
@@ -784,7 +823,7 @@
           def payments=paymentRows(payload)
           if (payload.useAdvance != null && !(payload.useAdvance instanceof Boolean)) fail('Choose whether to apply the available advance.')
           def advance=checkout && payload.useAdvance == true ? available(patient.patientId).max(BigDecimal.ZERO).min(total) : BigDecimal.ZERO
-          def invoiceFields=[prescriptionJson:source.prescriptionJson,patientId:patient.patientId,visitId:visitId ?: null,status:checkout ? 'Issued' : 'Draft',total:total,draftVersion:editing ? version+1 : 1,createdAt:existing?.createdAt ?: now,dueDate:payload.dueDate ? date(payload.dueDate) : null,draftPaymentsJson:checkout ? null : groovy.json.JsonOutput.toJson(payments),draftUseAdvance:!checkout && payload.useAdvance == true ? 'Y' : 'N']
+          def invoiceFields=[careDraftJson:!checkout && care ? groovy.json.JsonOutput.toJson(care) : null,prescriptionJson:source.prescriptionJson,patientId:patient.patientId,visitId:visitId ?: null,status:checkout ? 'Issued' : 'Draft',total:total,draftVersion:editing ? version+1 : 1,createdAt:existing?.createdAt ?: now,dueDate:payload.dueDate ? date(payload.dueDate) : null,draftPaymentsJson:checkout ? null : groovy.json.JsonOutput.toJson(payments),draftUseAdvance:!checkout && payload.useAdvance == true ? 'Y' : 'N']
           if (checkout) {
             int number=clinic.nextInvoice as int; clinic.nextInvoice=number+1; clinic.update()
             invoiceFields.invoiceNumber='INV-'+number.toString().padLeft(5,'0'); invoiceFields.issuedAt=now
@@ -816,25 +855,27 @@
           if (checkout) issueMedicineStock(invoice)
           if (advance > 0) allocate(invoice,advance)
           if (checkout) recordPayments(patient.patientId,invoice,payments)
+          if (checkout) ec.service.sync().name('idea.BillingCareServices.record#Care').parameters([invoiceId:target,care:care]).call()
           break
         }
         case 'invoice.issue': {
           def invoice = get('Invoice','invoiceId',payload.invoiceId)
           if (invoice.status != 'Draft') fail('Only a draft bill can be issued.')
           if (payload.draftVersion != null && payload.draftVersion.toString() != ((invoice.draftVersion ?: 1) as int).toString()) fail('This draft changed. Reopen it before issuing.')
-          if(invoice.visitId){
-            def source=ec.service.sync().name('idea.ClinicalWorkflowServices.get#BillSource').parameters([visitId:invoice.visitId,patientId:invoice.patientId,invoiceId:invoice.invoiceId]).call().source
-            validateBillSupply(query('InvoiceLine').condition('invoiceId',invoice.invoiceId).list(),source ?: [:])
-          }
+          def careResult=ec.service.sync().name('idea.BillingCareServices.prepare#Draft').parameters([provided:false,existingJson:invoice.careDraftJson]).call()
+          def source=invoice.visitId ? ec.service.sync().name('idea.ClinicalWorkflowServices.get#BillSource').parameters([visitId:invoice.visitId,patientId:invoice.patientId,invoiceId:invoice.invoiceId]).call().source : (careResult.source ?: [:])
+          validateBillSupply(query('InvoiceLine').condition('invoiceId',invoice.invoiceId).list(),source ?: [:])
+          if(careResult.care && !invoice.visitId)invoice.prescriptionJson=source.prescriptionJson
           int number=clinic.nextInvoice as int; clinic.nextInvoice=number+1; clinic.update()
           def planned=invoice.draftPaymentsJson ? new groovy.json.JsonSlurper().parseText(invoice.draftPaymentsJson) : []
           def payments=paymentRows([payments:planned])
           def advance=invoice.draftUseAdvance == 'Y' ? available(invoice.patientId).max(BigDecimal.ZERO).min(invoice.total) : BigDecimal.ZERO
-          invoice.invoiceNumber='INV-'+number.toString().padLeft(5,'0'); invoice.status='Issued'; invoice.issuedAt=now; invoice.draftPaymentsJson=null; invoice.draftUseAdvance=null; invoice.update(); target=invoice.invoiceId
+          invoice.invoiceNumber='INV-'+number.toString().padLeft(5,'0'); invoice.status='Issued'; invoice.issuedAt=now; invoice.draftPaymentsJson=null; invoice.draftUseAdvance=null; invoice.careDraftJson=null; invoice.update(); target=invoice.invoiceId
           if(invoice.visitId){def request=query('VisitBillRequest').condition('visitId',invoice.visitId).one();if(request){if(request.organizationPartyId!=org)fail('Billing request not found.');request.status='Billed';request.update()}}
           issueMedicineStock(invoice)
           if (advance > 0) allocate(invoice,advance)
           recordPayments(invoice.patientId,invoice,payments)
+          ec.service.sync().name('idea.BillingCareServices.record#Care').parameters([invoiceId:invoice.invoiceId,care:careResult.care]).call()
           break
         }
         case 'invoice.cancel': {

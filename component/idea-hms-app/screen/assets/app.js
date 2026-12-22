@@ -1,4 +1,4 @@
-import { createClinicalWorkflow } from "./clinical.js?v=0.2.0-rx-price1";
+import { createClinicalWorkflow } from "./clinical.js?v=0.2.0-bill-care1";
 // idea HMS: a small Moqui-backed clinic workspace. All records come from the server.
 import "./loading.js?v=0.2.0-r1";
 import { createAuthViews } from "./auth-ui.js?v=0.2.0-workflow-repairs1";
@@ -870,7 +870,9 @@ function accountInvoiceForm(id) {
 }
 function patientCareHistory(id, visits) {
   const files=(state.attachments || []).filter(file=>file.patientId===id);
-  return `<section class="card patient-care-history mt"><div class="card-head"><div><h2>Visit history</h2><p class="muted small">${visits.length} visits · ${files.length} X-rays / files</p></div>${canManage("clinical") ? button("Record visit", "clinical-patient-start", id, "small primary", "plus") : ""}</div>${visits.length ? `<div class="timeline care-timeline">${[...visits].sort((a,b)=>toDate(b.startedAt)-toDate(a.startedAt)).map(visitCard).join("")}</div>` : `<div class="card-body muted">No treatment notes recorded yet. Record why the patient came, what was done and any prescription or X-rays.</div>`}${clinical.billOnlyHistory(id)}</section>`;
+  const care=(state.billCareRecords||[]).filter(r=>r.patientId===id);
+  const records=[...visits,...care].sort((a,b)=>toDate(b.recordedAt||b.startedAt)-toDate(a.recordedAt||a.startedAt));
+  return `<section class="card patient-care-history mt"><div class="card-head"><div><h2>Treatment history</h2><p class="muted small">${records.length} care records · ${files.length} X-rays / files</p></div>${canManage("clinical") ? button("Record visit", "clinical-patient-start", id, "small primary", "plus") : ""}</div>${records.length ? `<div class="timeline care-timeline">${records.map(r=>r.visitId?visitCard(r):clinical.billingHistoryCard(r)).join("")}</div>` : `<div class="card-body muted">No treatment notes recorded yet. Add the tooth, work done and prescription while billing to save them here automatically.</div>`}${clinical.billOnlyHistory(id)}</section>`;
 }
 function patientPage(id, tab = "profile") {
   const p = patient(id);
@@ -1541,6 +1543,7 @@ function editBill(id, force = false) {
     invoiceId: id,
     visitId: inv.visitId,
     prescriptionJson: inv.prescriptionJson,
+    care: inv.careDraftJson ? JSON.parse(inv.careDraftJson) : {medications:[]},
     draftVersion: inv.draftVersion || 1,
     patientId: inv.patientId,
     dueDate: inv.dueDate ? localDate(toDate(inv.dueDate)) : "",
@@ -1562,6 +1565,7 @@ function startBill(id = "", includeCharges = false, force = false, visitId = "")
   billDraft = {
     patientId: id,
     dueDate: "",
+    care: {medications:[]},
     paymentAmount: "",
     paymentMethod: "Cash",
     paymentReference: "",
@@ -1596,6 +1600,7 @@ function readBillLines() {
     quantity: $("[name=quantity]", row).value,
     unit: $("[name=unit]", row).value,
     unitPrice: $("[name=unitPrice]", row).value,
+    ...($("[name=careTooth]",row) ? {tooth:$("[name=careTooth]",row).value,workDone:$("[name=careWorkDone]",row).value} : {}),
     ...($("[name=serviceId]", row).value &&
     row.dataset.catalogueUnitPrice !== undefined
       ? { catalogueUnitPrice: row.dataset.catalogueUnitPrice }
@@ -1628,6 +1633,7 @@ function captureBillDraft(dirty = true) {
     form.querySelector('[name="useAdvance"]:checked'),
   );
   billDraft.lines = readBillLines();
+  const care=clinical.readBillCare();if(care!==undefined)billDraft.care=care;
   billDraft.chargeIds = $$('[name="chargeIds"]:checked', form).map(
     (input) => input.value,
   );
@@ -1671,7 +1677,7 @@ function billEditor() {
       (c.status === "Billable" || selected.has(c.chargeId)),
   );
   layout(
-    `<div class="breadcrumb"><a href="#/billing/invoices">Invoices</a>${icon("chevron", 11)}<span>${title}</span></div>${heading(title, "Add items and enter any payment received. Save once to finish.")}<form id="bill-form" class="bill-compose"><div id="bill-error" class="full"></div><div class="bill-compose-main"><section class="card"><div class="card-head"><h2>Patient</h2></div><div class="card-body form-grid">${patientSelect(d.patientId)}${field("Due date · optional", "dueDate", d.dueDate, "date")}${d.patientId ? `<div class="info-box full">Current balance: <strong>${money(b.due)}</strong> · Available advance: <strong>${money(b.advance)}</strong></div>` : ""}</div></section><section class="card"><div class="card-head"><h2>Treatments & medicines</h2>${button("Add item", "line-add", "", "small", "plus")}</div><div class="card-body">${charges.length ? `<div class="saved-bill-items"><p class="muted small mb">Saved items to include</p><div class="charge-picker">${charges.map((c) => `<label><input type="checkbox" name="chargeIds" value="${esc(c.chargeId)}" ${selected.has(c.chargeId) ? "checked" : ""}><span><strong>${esc(c.description)}</strong><small>${esc(Number(c.quantity))} ${esc(c.unit)} × ${money(c.unitPrice)}${c.status !== "Billable" ? " · Reserved in this draft" : ""}</small></span><strong>${money(c.amount)}</strong></label>`).join("")}</div></div>` : ""}<div class="bill-line header"><span>Description</span><span>Qty</span><span>Unit</span><span>Rate (₹)</span><span></span></div><div id="bill-lines"></div><p class="muted small mt">Saved rates fill automatically. Edit Rate (₹) for this bill; saved prices stay unchanged. Medicines require enough unexpired stock when the bill is issued.</p></div></section>${clinical.supplyEditor(d)}${nextAppointmentEditor(d.nextAppointment, d.patientId)}</div><aside class="bill-compose-summary"><section class="card"><div class="card-head"><h2>Payment & total</h2></div><div class="card-body form-stack">${paymentEditor(d.payments || [{ amount: d.paymentAmount, method: d.paymentMethod, reference: d.paymentReference }], "Amount received now (₹)")}${Number(b.advance) > 0 ? `<label class="advance-option"><input type="checkbox" name="useAdvance" ${d.useAdvance ? "checked" : ""}><span>Use available advance (${money(b.advance)})</span></label>` : ""}<dl class="checkout-totals"><div><dt>Bill total</dt><dd id="draft-total">${money(0)}</dd></div><div><dt>Advance used</dt><dd id="bill-advance">${money(0)}</dd></div><div><dt>Payment now</dt><dd id="bill-payment">${money(0)}</dd></div><div class="checkout-due"><dt>Balance due</dt><dd id="bill-due">${money(0)}</dd></div></dl><p id="bill-credit" class="muted small"></p><p class="muted small">Leave payment empty for an unpaid bill. Partial payments stay on the patient's account.</p></div></section></aside><footer class="bill-compose-footer"><span class="muted small">Save bill issues the invoice and records any payment together.</span><div class="row">${button("Cancel", "bill-discard")}<button class="btn" type="submit" data-mode="draft" ${billSaving ? "disabled" : ""}>${d.invoiceId ? "Save draft changes" : "Save draft bill"}</button><button class="btn primary" type="submit" data-mode="issue" ${billSaving ? "disabled" : ""}>${icon("check", 16)} ${d.invoiceId ? "Save & issue bill" : "Save bill"}</button></div></footer></form>`,
+    `<div class="breadcrumb"><a href="#/billing/invoices">Invoices</a>${icon("chevron", 11)}<span>${title}</span></div>${heading(title, "Add treatment, tooth/work notes and medicines here. Save once to finish.")}<form id="bill-form" class="bill-compose"><div id="bill-error" class="full"></div><div class="bill-compose-main"><section class="card"><div class="card-head"><h2>Patient</h2></div><div class="card-body form-grid">${patientSelect(d.patientId)}${field("Due date · optional", "dueDate", d.dueDate, "date")}${d.patientId ? `<div class="info-box full">Current balance: <strong>${money(b.due)}</strong> · Available advance: <strong>${money(b.advance)}</strong></div>` : ""}</div></section><section class="card"><div class="card-head"><h2>Treatments & medicines</h2>${button("Add item", "line-add", "", "small", "plus")}</div><div class="card-body">${charges.length ? `<div class="saved-bill-items"><p class="muted small mb">Saved items to include</p><div class="charge-picker">${charges.map((c) => `<label><input type="checkbox" name="chargeIds" value="${esc(c.chargeId)}" ${selected.has(c.chargeId) ? "checked" : ""}><span><strong>${esc(c.description)}</strong><small>${esc(Number(c.quantity))} ${esc(c.unit)} × ${money(c.unitPrice)}${c.status !== "Billable" ? " · Reserved in this draft" : ""}</small></span><strong>${money(c.amount)}</strong></label>`).join("")}</div></div>` : ""}<div class="bill-line header"><span>Description</span><span>Qty</span><span>Unit</span><span>Rate (₹)</span><span></span></div><div id="bill-lines"></div><p class="muted small mt">Saved rates fill automatically. Edit Rate (₹) for this bill; saved prices stay unchanged. Medicines require enough unexpired stock when the bill is issued.</p></div></section>${clinical.supplyEditor(d)}${nextAppointmentEditor(d.nextAppointment, d.patientId)}</div><aside class="bill-compose-summary"><section class="card"><div class="card-head"><h2>Payment & total</h2></div><div class="card-body form-stack">${paymentEditor(d.payments || [{ amount: d.paymentAmount, method: d.paymentMethod, reference: d.paymentReference }], "Amount received now (₹)")}${Number(b.advance) > 0 ? `<label class="advance-option"><input type="checkbox" name="useAdvance" ${d.useAdvance ? "checked" : ""}><span>Use available advance (${money(b.advance)})</span></label>` : ""}<dl class="checkout-totals"><div><dt>Bill total</dt><dd id="draft-total">${money(0)}</dd></div><div><dt>Advance used</dt><dd id="bill-advance">${money(0)}</dd></div><div><dt>Payment now</dt><dd id="bill-payment">${money(0)}</dd></div><div class="checkout-due"><dt>Balance due</dt><dd id="bill-due">${money(0)}</dd></div></dl><p id="bill-credit" class="muted small"></p><p class="muted small">Leave payment empty for an unpaid bill. Partial payments stay on the patient's account.</p></div></section></aside><footer class="bill-compose-footer"><span class="muted small">Save bill updates the account and patient history together.</span><div class="row">${button("Cancel", "bill-discard")}<button class="btn" type="submit" data-mode="draft" ${billSaving ? "disabled" : ""}>${d.invoiceId ? "Save draft changes" : "Save draft bill"}</button><button class="btn primary" type="submit" data-mode="issue" ${billSaving ? "disabled" : ""}>${icon("check", 16)} ${d.invoiceId ? "Save & issue bill" : "Save bill"}</button></div></footer></form>`,
     "billing",
   );
   for (const line of d.lines) addLine(line);
@@ -1682,9 +1688,10 @@ function billEditor() {
     if (event.target.name === "patientId") {
       captureBillDraft();
       billDraft.pendingClinicalVisitId = null;
+      billDraft.care={medications:[]};
       billDraft.visitId = null;
       billDraft.prescriptionJson = null;
-      billDraft.lines.forEach(l=>{if(l.sourceRowId)delete l.invoiceLineId;delete l.sourceRowId;delete l.sourceRowKind;});
+      billDraft.lines.forEach(l=>{if(l.sourceRowId)delete l.invoiceLineId;delete l.sourceRowId;delete l.sourceRowKind;l.tooth="";l.workDone="";});
       billDraft.chargeIds = [];
       billDraft.nextAppointment = {};
       billDraft.nextChanged = true;
@@ -1726,6 +1733,7 @@ function billEditor() {
       const payload = {
         ...(d.invoiceId ? { invoiceId: d.invoiceId, draftVersion: d.draftVersion, issue: !draft } : {}),
         visitId: d.visitId || null,
+        ...(canManage("clinical") ? {care:d.care||{medications:[]}} : {}),
         patientId: d.patientId,
         dueDate: d.dueDate,
         ...(d.chargeIds.length ? { chargeIds: d.chargeIds } : {}),
@@ -1861,7 +1869,7 @@ function addLine(prefill = null) {
       .join("");
   $("#bill-lines").insertAdjacentHTML(
     "beforeend",
-    `<div class="bill-line item"><label class="bill-service">Treatment / medicine<select name="serviceId" aria-label="Treatment / medicine"><option value="">Custom item · enter description and rate</option><optgroup label="Treatments">${catalogueOptions("service")}</optgroup><optgroup label="Medicines">${catalogueOptions("medicine")}</optgroup></select></label><label class="bill-field bill-description"><span>Description</span><input name="description" placeholder="e.g. Consultation" required maxlength="200" aria-label="Item description"></label><label class="bill-field"><span>Qty</span><input name="quantity" type="number" min="0.01" step="0.01" max="10000" value="1" required aria-label="Quantity"></label><label class="bill-field"><span>Unit</span><input name="unit" value="item" required maxlength="30" aria-label="Unit"></label><label class="bill-field"><span>Rate (₹)</span><input name="unitPrice" type="number" min="0" step="0.01" max="99999999" placeholder="0.00" required aria-label="Unit price"></label><button class="btn small ghost" type="button" data-action="line-remove" aria-label="Remove item">${icon("close", 14)}</button></div>`,
+    `<div class="bill-line item"><label class="bill-service">Treatment / medicine<select name="serviceId" aria-label="Treatment / medicine"><option value="">Custom item · enter description and rate</option><optgroup label="Treatments">${catalogueOptions("service")}</optgroup><optgroup label="Medicines">${catalogueOptions("medicine")}</optgroup></select></label><label class="bill-field bill-description"><span>Description</span><input name="description" placeholder="e.g. Consultation" required maxlength="200" aria-label="Item description"></label><label class="bill-field"><span>Qty</span><input name="quantity" type="number" min="0.01" step="0.01" max="10000" value="1" required aria-label="Quantity"></label><label class="bill-field"><span>Unit</span><input name="unit" value="item" required maxlength="30" aria-label="Unit"></label><label class="bill-field"><span>Rate (₹)</span><input name="unitPrice" type="number" min="0" step="0.01" max="99999999" placeholder="0.00" required aria-label="Unit price"></label><button class="btn small ghost" type="button" data-action="line-remove" aria-label="Remove item">${icon("close", 14)}</button>${canManage("clinical") && prefill?.sourceRowKind!=="treatment" ? `<div class="bill-treatment-care"><label>Tooth / area<input name="careTooth" aria-label="Tooth / area" maxlength="30" value="${esc(prefill?.tooth||"")}" placeholder="e.g. 36"></label><label>Work done<textarea name="careWorkDone" aria-label="Work done" maxlength="5000" rows="2" placeholder="What you did today">${esc(prefill?.workDone||"")}</textarea></label></div>` : ""}</div>`,
   );
   $$(".bill-line.item input").forEach(
     (input) => (input.oninput = updateDraftTotal),
@@ -1885,12 +1893,14 @@ function addLine(prefill = null) {
       service?.unit || (service ? "procedure" : "item");
     description.value = service?.name || "";
     price.value = service?.unitPrice==null ? "" : Number(service.unitPrice);
+    const careFields=$(".bill-treatment-care",row);if(careFields){careFields.hidden=service?.catalogueType==="medicine";if(careFields.hidden)$$("input,textarea",careFields).forEach(el=>el.value="");}
     price.title = service
       ? "Change the rate for this bill. The saved treatment or medicine price stays unchanged."
       : "";
     updateDraftTotal();
   });
   if (prefill) {
+    const careFields=$(".bill-treatment-care",row);if(careFields)careFields.hidden=options.find(o=>o.serviceId===prefill.serviceId)?.catalogueType==="medicine";
     if(prefill.sourceRowId){row.dataset.sourceRowId=prefill.sourceRowId;row.dataset.sourceRowKind=prefill.sourceRowKind;}
     if (prefill.invoiceLineId) row.dataset.invoiceLineId = prefill.invoiceLineId;
     const selector = $('[name="serviceId"]', row);

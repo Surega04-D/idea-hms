@@ -65,6 +65,7 @@
     <field name="invoiceId" type="id" is-pk="true"/>
     <field name="draftVersion" type="number-integer" default="1"/>
     <field name="prescriptionJson" type="text-long"/>
+    <field name="careDraftJson" type="text-long"/>
     <field name="nextAppointmentJson" type="text-long"/>
     <field name="nextAppointmentId" type="id"/>
     <field name="draftPaymentsJson" type="text-long"/>
@@ -93,6 +94,8 @@
     <field name="serviceId" type="id"/>
     <field name="catalogueType" type="text-short"/>
     <field name="description" type="text-medium"/>
+    <field name="tooth" type="text-short"/>
+    <field name="workDone" type="text-long"/>
     <field name="unit" type="text-short" default="'item'"/>
     <field name="quantity" type="number-decimal"/>
     <field name="catalogueUnitPrice" type="currency-amount"/>
