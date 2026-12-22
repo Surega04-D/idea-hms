@@ -33,10 +33,13 @@
           if (service && (service.catalogueType ?: 'service') != (medicine ? 'medicine' : 'service')) fail('Choose an item from the correct catalogue.')
           String name=service ? service.name : text(row,medicine?'medicineName':'name',200)
           if (!name) fail(medicine?'Enter a medicine name.':'Enter a treatment name.')
-          def result=[rowId:rowId,serviceId:service?.serviceId,quantity:qty(row.quantity),unit:service?.unit ?: (text(row,'unit',30) ?: (medicine?'tablet':'procedure'))]
+          def result=[rowId:rowId,serviceId:service?.serviceId,quantity:qty(row.quantity),unit:service?.unit ?: (text(row,'unit',30) ?: (medicine?'item':'procedure'))]
           if (medicine) {
-            result+=[medicineName:name,strength:text(row,'strength',200),dose:text(row,'dose',200),frequency:text(row,'frequency',200),duration:text(row,'duration',200),instructions:text(row,'instructions',1000)]
-            if (payload.complete==true && (!result.dose || !result.frequency || !result.duration)) fail('Add dose, timing and duration for each prescribed medicine.')
+            if(row.asNeededFor!=null && !(row.asNeededFor instanceof String))fail('Check the when-needed instructions.')
+            String mealTiming=text(row,'mealTiming',30)
+            if(!(mealTiming in ['', 'Before food','After food','With food']))fail('Choose before food, after food, with food or leave food timing blank.')
+            result+=[medicineName:name,mealTiming:mealTiming,asNeededFor:text(row,'asNeededFor',200),strength:text(row,'strength',200),dose:text(row,'dose',200),frequency:text(row,'frequency',200),duration:text(row,'duration',200),instructions:text(row,'instructions',1000)]
+            if (payload.complete==true && (!result.dose || (!result.frequency && !result.asNeededFor) || !result.duration)) fail('Add dose, timing or a when-needed condition, and duration for each prescribed medicine.')
           } else {
             if (row.billable!=null && !(row.billable instanceof Boolean)) fail('Choose whether to add a treatment to the bill.')
             result+=[name:name,tooth:text(row,'tooth',30),workDone:text(row,'workDone',5000),nextStep:text(row,'nextStep',2000),billable:service && row.billable!=false]
@@ -67,11 +70,11 @@
       if ((request || structured) && visit.status!='Completed') fail('Finish the consultation before billing it.')
       def parse={ value -> value ? new groovy.json.JsonSlurper().parseText(value) : [] }
       def treatments=parse(visit.treatmentsJson).findAll { it.billable==true && it.serviceId }.collect { [sourceRowId:it.rowId,sourceRowKind:'treatment',serviceId:it.serviceId,quantity:it.quantity,name:it.name,unit:it.unit] }
-      def medications=parse(visit.medicationsJson).collect { it.subMap(['rowId','serviceId','medicineName','strength','dose','frequency','duration','instructions','quantity','unit']) }
+      def medications=parse(visit.medicationsJson).collect { it.subMap(['rowId','serviceId','medicineName','strength','dose','frequency','duration','instructions','mealTiming','asNeededFor','quantity','unit']) }
       def doctor=find('Membership').condition('userId',visit.doctorUserId).one()
       if (doctor && doctor.organizationPartyId!=org) fail('Doctor not found in your clinic.')
       def prescription=visit.status=='Completed' && medications ? [doctorName:doctor?.displayName ?: 'Clinician',date:visit.completedAt,medicines:medications] : null
-      source=[visitId:visitId,patientId:patientId,status:request?.status,treatments:treatments,medications:medications,rows:treatments+medications.collect { [sourceRowId:it.rowId,sourceRowKind:'medicine',serviceId:it.serviceId,quantity:it.quantity,name:it.medicineName,unit:it.unit] },prescriptionJson:prescription ? groovy.json.JsonOutput.toJson(prescription) : null]
+      source=[visitId:visitId,patientId:patientId,doctorName:doctor?.displayName ?: 'Clinician',status:request?.status,treatments:treatments,medications:medications,rows:treatments+medications.collect { [sourceRowId:it.rowId,sourceRowKind:'medicine',serviceId:it.serviceId,quantity:it.quantity,name:it.medicineName,unit:it.unit] },prescriptionJson:prescription ? groovy.json.JsonOutput.toJson(prescription) : null]
     ]]></script></actions>
   </service>
   <service verb="get" noun="Context" authenticate="anonymous-all" allow-remote="false">
@@ -85,11 +88,21 @@
       def fields=['serviceId','name','unit','description','catalogueType']
       def requests=(clinical || billing) ? rows('VisitBillRequest') : []
       def sources=[]
-      if (billing) requests.each { request ->
-        def out=ec.service.sync().name('idea.ClinicalWorkflowServices.get#BillSource').parameters([visitId:request.visitId,patientId:request.patientId,invoiceId:request.invoiceId,validateBill:false]).call().source
-        if(out) sources.add(out)
+      if (billing) {
+        def invoices=rows('Invoice').findAll { it.status!='Cancelled' }
+        rows('Visit').findAll { it.status=='Completed' }.each { visit ->
+          def request=requests.find { it.visitId==visit.visitId }
+          def invoice=invoices.find { it.visitId==visit.visitId }
+          def out=ec.service.sync().name('idea.ClinicalWorkflowServices.get#BillSource').parameters([visitId:visit.visitId,patientId:visit.patientId,invoiceId:invoice?.invoiceId,validateBill:false]).call().source
+          if(out){
+            out.date=visit.completedAt ?: visit.startedAt
+            out.invoiceId=invoice?.invoiceId
+            out.status=invoice ? (invoice.status=='Draft' ? 'Draft' : 'Billed') : (request?.status ?: 'Ready')
+            sources.add(out)
+          }
+        }
       }
-      clinicalContext=[clinicalTreatments:catalogue.findAll { (it.catalogueType ?: 'service')=='service' }.collect { new LinkedHashMap(it).subMap(fields) },prescribingMedicines:catalogue.findAll { it.catalogueType=='medicine' }.collect { new LinkedHashMap(it).subMap(fields) },attachments:clinical ? rows('ClinicalAttachment').findAll { it.archived!='Y' }.collect { new LinkedHashMap(it).subMap(['attachmentId','patientId','visitId','fileName','contentType','byteSize','tooth','category','createdAt']) } : [],billRequests:requests.collect { row -> def item=new LinkedHashMap(row).subMap(['visitId','patientId','status','createdAt']);if(billing)item.invoiceId=row.invoiceId;item },billSources:sources]
+      clinicalContext=[clinicalTreatments:catalogue.findAll { (it.catalogueType ?: 'service')=='service' }.collect { new LinkedHashMap(it).subMap(fields) },prescribingMedicines:catalogue.findAll { it.catalogueType=='medicine' }.collect { new LinkedHashMap(it).subMap(fields) },attachments:clinical ? rows('ClinicalAttachment').findAll { it.archived!='Y' }.collect { new LinkedHashMap(it).subMap(['attachmentId','patientId','visitId','invoiceId','fileName','contentType','byteSize','tooth','category','createdAt','createdBy']) } : [],billRequests:requests.collect { row -> def item=new LinkedHashMap(row).subMap(['visitId','patientId','status','createdAt']);if(billing)item.invoiceId=row.invoiceId;item },billSources:sources]
     ]]></script></actions>
   </service>
   <service verb="finish" noun="Visit" authenticate="anonymous-all" allow-remote="false">
@@ -129,11 +142,29 @@
       def fail={String m -> ec.web?.request?.setAttribute('ideaPublicError',m);throw new IllegalArgumentException(m)}
       if(!access.permissions.contains('clinical.manage'))fail('Clinical Manage access is required to upload files.')
       String org=access.organizationPartyId
-      def visit=ec.entity.find('idea.hms.Visit').condition('organizationPartyId',org).condition('visitId',payload.visitId).disableAuthz().useCache(false).one()
-      if(!visit || visit.organizationPartyId!=org)fail('Visit not found in your clinic.')
-      if(visit.status!='In progress')fail('Upload files while the consultation is in progress.')
-      if(access.role=='DOCTOR' && visit.doctorUserId!=ec.user.userId)fail('Only the treating doctor can upload to this consultation.')
-      if(ec.entity.find('idea.hms.ClinicalAttachment').condition('organizationPartyId',org).condition('visitId',visit.visitId).disableAuthz().count()>=30)fail('Use up to 30 files per visit.')
+      def find={ String type -> ec.entity.find('idea.hms.'+type).condition('organizationPartyId',org).disableAuthz().useCache(false) }
+      def get={ String type,String key,value -> def row=find(type).condition(key,value).one();if(!row || row.organizationPartyId!=org)fail('Record not found in your clinic.');row }
+      if(payload.visitId && payload.invoiceId)fail('Choose one related care record.')
+      def visit=null,care=null,patient=null
+      if(payload.patientId){
+        patient=get('Patient','patientId',payload.patientId)
+        if(payload.visitId){
+          visit=get('Visit','visitId',payload.visitId)
+          if(visit.patientId!=patient.patientId)fail('The selected care belongs to another patient.')
+        }
+        if(payload.invoiceId){
+          care=get('BillCareRecord','invoiceId',payload.invoiceId)
+          if(care.patientId!=patient.patientId)fail('The selected care belongs to another patient.')
+        }
+      }else{
+        if(!payload.visitId || payload.invoiceId)fail('Choose a patient before uploading.')
+        visit=get('Visit','visitId',payload.visitId)
+        if(visit.status!='In progress')fail('Upload files while the consultation is in progress, or add a file from the patient Reports & images view.')
+        patient=get('Patient','patientId',visit.patientId)
+      }
+      if(access.role=='DOCTOR' && (visit || care) && (visit ?: care).doctorUserId!=ec.user.userId)fail('Only the treating doctor can upload to this care record.')
+      if(visit && find('ClinicalAttachment').condition('visitId',visit.visitId).count()>=30)fail('Use up to 30 files per visit.')
+      if(care && find('ClinicalAttachment').condition('invoiceId',care.invoiceId).count()>=30)fail('Use up to 30 files per care record.')
       String data=(payload.dataBase64 ?: '').toString()
       if(!data || data.length()>13981016)fail('Choose an image or PDF up to 10 MB.')
       byte[] bytes
@@ -166,12 +197,12 @@
           }catch(Exception ignored){fail('The image cannot be read. Export it again.')}
         } finally {reader?.dispose();stream?.close()}
       }
-      String name=(payload.fileName ?: 'X-ray').toString().replaceAll(/[\p{Cntrl}]/,'').trim()
+      String name=(payload.fileName ?: 'Clinical file').toString().replaceAll(/[\p{Cntrl}]/,'').trim()
       if(!name || name.length()>200)fail('Use a file name up to 200 characters.')
-      String tooth=(payload.tooth ?: '').toString().trim(),category=(payload.category ?: 'X-ray').toString()
-      if(tooth.length()>30 || !(category in ['X-ray','Before','After','Report']))fail('Check the file category and tooth/area.')
+      String tooth=(payload.tooth ?: '').toString().trim(),category=(payload.category ?: 'Report').toString()
+      if(tooth.length()>30 || !(category in ['Report','Image','X-ray','Before','After','Other']))fail('Check the file category and area/site.')
       attachmentId=UUID.randomUUID().toString()
-      ec.entity.makeValue('idea.hms.ClinicalAttachment').setAll([attachmentId:attachmentId,organizationPartyId:org,patientId:visit.patientId,visitId:visit.visitId,fileName:name,contentType:mime,byteSize:bytes.length,tooth:tooth,category:category,archived:'N',createdAt:ec.user.nowTimestamp,createdBy:ec.user.userId]).create()
+      ec.entity.makeValue('idea.hms.ClinicalAttachment').setAll([attachmentId:attachmentId,organizationPartyId:org,patientId:patient.patientId,visitId:visit?.visitId,invoiceId:care?.invoiceId,fileName:name,contentType:mime,byteSize:bytes.length,tooth:tooth,category:category,archived:'N',createdAt:ec.user.nowTimestamp,createdBy:ec.user.userId]).create()
       ec.entity.makeValue('idea.hms.ClinicalAttachmentData').setAll([attachmentId:attachmentId,organizationPartyId:org,dataBase64:java.util.Base64.encoder.encodeToString(bytes)]).create()
     ]]></script></actions>
   </service>

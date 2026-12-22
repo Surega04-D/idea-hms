@@ -316,7 +316,7 @@ test("saved draft edits preserve snapshots and save split payments only on issue
   const noted=ok(await clinic.api.action("invoice.create",{patientId:p,lines:[{description:"QA dated follow-up",quantity:1,unitPrice:10}],nextAppointment:{date:bookingDate,doctorUserId:doctorId,reason:"QA original note"}})).id;
   await page.goto(`${baseURL}/#/billing/invoices/${noted}/edit`);
   await page.reload(); // Fetch the draft just created through the separate API client.
-  await expect(page.getByLabel("Next appointment dentist",{exact:true})).toHaveValue(doctorId);
+  await expect(page.getByLabel("Next appointment doctor",{exact:true})).toHaveValue(doctorId);
   await page.getByRole("textbox",{name:/^Next appointment note/}).fill("QA corrected note");
   await page.getByRole("button",{name:"Save draft changes",exact:true}).click();
   await expect(page.locator(".bill-preview")).toBeVisible();

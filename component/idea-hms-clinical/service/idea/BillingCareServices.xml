@@ -1,0 +1,91 @@
+<services>
+  <service verb="prepare" noun="Draft" authenticate="anonymous-all" allow-remote="false">
+    <in-parameters><parameter name="provided" type="Boolean"/><parameter name="input" type="Map"/><parameter name="existingJson"/><parameter name="hasNotes" type="Boolean"/></in-parameters>
+    <out-parameters><parameter name="care" type="Map"/><parameter name="source" type="Map"/></out-parameters>
+    <actions><script><![CDATA[
+      def access=ec.service.sync().name('idea.SecurityServices.get#Access').call().membership
+      def fail={ String m -> ec.web?.request?.setAttribute('ideaPublicError',m);throw new IllegalArgumentException(m) }
+      String org=access.organizationPartyId
+      def get={ String type,String key,value ->
+        def row=ec.entity.find('idea.hms.'+type).condition('organizationPartyId',org).condition(key,value).disableAuthz().useCache(false).one()
+        if(!row || row.organizationPartyId!=org)fail('Record not found in your clinic.')
+        row
+      }
+      if(!access.permissions.contains('billing.manage'))fail('Billing Manage access is required.')
+      if(provided){
+        if(!access.permissions.contains('clinical.manage'))fail('Clinical Manage access is required to enter prescriptions or treatment notes.')
+        def data=input ?: [:]
+        def medicines=data.medications ?: []
+        if(!(medicines instanceof List) || medicines.size()>30)fail('Use up to 30 prescription medicines.')
+        def text={ row,key,max -> def raw=row[key];if(raw!=null && !(raw instanceof String))fail('Check the '+key+' field.');String value=(raw ?: '').trim();if(value.length()>max)fail('Keep '+key+' within '+max+' characters.');value }
+        def ids=[]
+        def normalized=medicines.collect { m ->
+          if(!(m instanceof Map))fail('Check the prescription medicines.')
+          String rowId=m.rowId?.toString() ?: UUID.randomUUID().toString()
+          if(!(rowId ==~ /[a-fA-F0-9-]{36}/) || ids.contains(rowId))fail('Each prescription medicine must have a different identifier.')
+          ids.add(rowId)
+          def service=m.serviceId ? get('ServiceDefinition','serviceId',m.serviceId) : null
+          if(service && (service.catalogueType!='medicine' || service.active!='Y'))fail('Choose an active medicine from your clinic.')
+          if(service && ((m.medicineName!=null && text(m,'medicineName',200)!=service.name) || (m.unit!=null && text(m,'unit',30)!=service.unit)))fail('The saved medicine name or unit changed. Reselect the medicine and review its quantity.')
+          String name=service?.name ?: text(m,'medicineName',200)
+          if(!name)fail('Enter a prescription medicine name.')
+          def quantity
+          try{quantity=new BigDecimal(m.quantity.toString());if(quantity<=0 || quantity>10000 || quantity.scale()>2)fail('Use a prescribed quantity from 0.01 to 10,000 with up to two decimals.')}catch(Exception ignored){fail('Enter a valid prescribed quantity.')}
+          String mealTiming=text(m,'mealTiming',30)
+          if(!(mealTiming in ['', 'Before food','After food','With food']))fail('Choose before food, after food, with food or leave food timing blank.')
+          [rowId:rowId,serviceId:service?.serviceId,medicineName:name,unit:service?.unit ?: (text(m,'unit',30) ?: 'item'),quantity:quantity,mealTiming:mealTiming,asNeededFor:text(m,'asNeededFor',200),strength:text(m,'strength',200),dose:text(m,'dose',200),frequency:text(m,'frequency',200),duration:text(m,'duration',200),instructions:text(m,'instructions',1000)]
+        }
+        if(normalized || hasNotes){
+          String doctorId=data.doctorUserId ?: (access.role in ['OWNER','DOCTOR'] ? ec.user.userId : null)
+          def doctor=get('Membership','userId',doctorId)
+          if(doctor.active!='Y' || !(doctor.role in ['OWNER','DOCTOR']))fail('Choose an active clinician for these care details.')
+          if(access.role=='DOCTOR' && doctorId!=ec.user.userId)fail('Only the treating doctor can enter these care details.')
+          care=[doctorUserId:doctorId,recordedByUserId:ec.user.userId,medications:normalized]
+        }
+      }else if(existingJson){care=new groovy.json.JsonSlurper().parseText(existingJson)}
+      source=[:]
+      if(care){
+        def doctor=get('Membership','userId',care.doctorUserId)
+        def meds=care.medications ?: []
+        source=[medications:meds,rows:meds.collect { [sourceRowId:it.rowId,sourceRowKind:'medicine',serviceId:it.serviceId,name:it.medicineName,unit:it.unit,quantity:it.quantity] },prescriptionJson:meds ? groovy.json.JsonOutput.toJson([doctorName:doctor.displayName,date:ec.user.nowTimestamp,medicines:meds]) : null]
+      }
+    ]]></script></actions>
+  </service>
+  <service verb="record" noun="Care" authenticate="anonymous-all" allow-remote="false">
+    <in-parameters><parameter name="invoiceId" required="true"/><parameter name="care" type="Map"/></in-parameters>
+    <actions><script><![CDATA[
+      def access=ec.service.sync().name('idea.SecurityServices.get#Access').call().membership
+      def fail={ String m -> ec.web?.request?.setAttribute('ideaPublicError',m);throw new IllegalArgumentException(m) }
+      if(!access.permissions.contains('billing.manage'))fail('Billing Manage access is required.')
+      String org=access.organizationPartyId
+      def find={ String type -> ec.entity.find('idea.hms.'+type).condition('organizationPartyId',org).disableAuthz().useCache(false) }
+      def invoice=find('Invoice').condition('invoiceId',invoiceId).one()
+      if(!invoice || invoice.organizationPartyId!=org || invoice.status!='Issued')fail('Select an issued bill in your clinic.')
+      def existing=find('BillCareRecord').condition('invoiceId',invoiceId).one()
+      if(existing){if(existing.organizationPartyId!=org)fail('Care record not found in your clinic.');return}
+      def lines=find('InvoiceLine').condition('invoiceId',invoiceId).list()
+      def notes=lines.findAll { it.catalogueType!='medicine' && !it.sourceRowId && (it.tooth || it.workDone) }
+      if(!notes && !care?.medications)return
+      if(!care?.doctorUserId || !care?.recordedByUserId)fail('A clinician must review these care details before the bill is issued.')
+      def patient=find('Patient').condition('patientId',invoice.patientId).one()
+      if(!patient || patient.organizationPartyId!=org)fail('Patient not found in your clinic.')
+      def treatments=lines.findAll { it.catalogueType!='medicine' && !it.sourceRowId }.collect { [name:it.description,quantity:it.quantity,unit:it.unit,tooth:it.tooth,workDone:it.workDone,recordedWork:(it.tooth || it.workDone) ? true : false] }
+      def record=[invoiceId:invoiceId,organizationPartyId:org,patientId:invoice.patientId,doctorUserId:care.doctorUserId,recordedByUserId:care.recordedByUserId,recordedAt:invoice.issuedAt,treatmentsJson:groovy.json.JsonOutput.toJson(treatments),medicationsJson:groovy.json.JsonOutput.toJson(care.medications ?: []),healthSnapshotJson:patient.healthHistoryJson]
+      ec.entity.makeValue('idea.hms.BillCareRecord').setAll(record).create()
+      def today=java.sql.Date.valueOf(ec.user.nowTimestamp.toLocalDateTime().toLocalDate())
+      def called=find('QueueEntry').condition('patientId',invoice.patientId).condition('queueDate',today).condition('status','Called').list()
+      if(called.size()>1)fail('This patient has multiple called tokens. Ask reception to resolve the queue before issuing.')
+      called.each { entry ->
+        entry.status='Completed';entry.finishedAt=ec.user.nowTimestamp;entry.update()
+        if(entry.appointmentId){
+          def appointment=find('Appointment').condition('appointmentId',entry.appointmentId).one()
+          if(!appointment || appointment.organizationPartyId!=org || appointment.patientId!=invoice.patientId)fail('Appointment not found in your clinic.')
+          if(appointment.status in ['Booked','Checked in','In consultation']){appointment.status='Completed';appointment.update()}
+        }
+        ec.entity.makeValue('idea.hms.AuditEvent').setAll([auditEventId:UUID.randomUUID().toString(),organizationPartyId:org,userId:ec.user.userId,action:'queue.finish',targetId:entry.queueEntryId,createdAt:ec.user.nowTimestamp]).create()
+      }
+
+      ec.entity.makeValue('idea.hms.AuditEvent').setAll([auditEventId:UUID.randomUUID().toString(),organizationPartyId:org,userId:ec.user.userId,action:'bill.care.record',targetId:invoiceId,createdAt:ec.user.nowTimestamp]).create()
+    ]]></script></actions>
+  </service>
+</services>

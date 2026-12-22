@@ -2296,9 +2296,26 @@ body:not(.auth-page) :is(.app-shell, .drawer) :is(strong, b) {
 @media print{.bill-items-print{overflow:visible}.bill-items-print table{min-width:0;width:100%}}
 /* A print drawer follows #app in the DOM; hide the shell's viewport-height spacer. */
 @media print{
+  @page{margin:12mm}
   html,body{background:#fff!important}
   body.dialog-open{overflow:visible!important}
   body.dialog-open #app{display:none!important}
-  .app-shell{min-height:0!important}
+  .app-shell{min-height:0!important;margin:0!important;box-shadow:none!important}
   .modal-backdrop{backdrop-filter:none!important}
 }
+
+.patient-care-history .care-timeline{padding:18px}.patient-care-history .visit-card{box-shadow:none}.bill-only-care{margin:18px}.bill-prescription .prescription-print table{width:100%}.bill-prescription .prescription-print{margin-top:0}.patient-care-history .card-head p{margin-top:5px}
+
+.bill-treatment-care{grid-column:1/-1;display:grid;grid-template-columns:minmax(110px,180px) minmax(0,1fr);gap:12px;padding-top:12px;border-top:1px solid var(--line)}
+.bill-treatment-care[hidden],.bill-saved-prescription[hidden]{display:none}
+.bill-rx-fields{display:grid;grid-template-columns:minmax(0,1fr) 90px auto;gap:12px;align-items:end}
+.bill-rx-directions{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.bill-rx-row label{min-width:0}.bill-rx-row{margin:0}.bill-rx-supply:empty{display:none}
+.bill-saved-prescription summary{cursor:pointer;color:var(--muted);font-size:13px;margin-bottom:10px}
+@media(max-width:600px){.bill-treatment-care{grid-template-columns:1fr}.bill-rx-fields{grid-template-columns:minmax(0,1fr) 75px}.bill-rx-fields>label:first-child{grid-column:1/-1}.bill-rx-fields>.btn{justify-self:end}.bill-rx-row{padding:12px}.bill-rx-directions{grid-template-columns:1fr}}
+
+.care-history-tabs{display:flex;flex-wrap:wrap;gap:6px;padding:0 20px;border-bottom:1px solid var(--line)}
+.care-history-tabs .tab{background:transparent;border:0;border-bottom:3px solid transparent;cursor:pointer;font:inherit;padding:14px 12px}
+.care-history-tabs .tab.active{border-bottom-color:var(--brand-strong);color:var(--brand-strong)}
+
+.patient-care-history [role="tabpanel"][hidden]{display:none}

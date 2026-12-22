@@ -30,6 +30,7 @@
     <field name="amendmentId" type="id" is-pk="true"/>
     <field name="organizationPartyId" type="id"/>
     <field name="visitId" type="id"/>
+    <field name="invoiceId" type="id"/>
     <field name="userId" type="id"/>
     <field name="note" type="text-long"/>
     <field name="createdAt" type="date-time"/>
@@ -49,6 +50,7 @@
     <field name="organizationPartyId" type="id"/>
     <field name="patientId" type="id"/>
     <field name="visitId" type="id"/>
+    <field name="invoiceId" type="id"/>
     <field name="fileName" type="text-medium"/>
     <field name="contentType" type="text-short"/>
     <field name="byteSize" type="number-integer"/>
@@ -64,5 +66,17 @@
     <field name="attachmentId" type="id" is-pk="true"/>
     <field name="organizationPartyId" type="id"/>
     <field name="dataBase64" type="text-long"/>
+  </entity>
+  <entity entity-name="BillCareRecord" package="idea.hms">
+    <field name="invoiceId" type="id" is-pk="true"/>
+    <field name="organizationPartyId" type="id"/>
+    <field name="patientId" type="id"/>
+    <field name="doctorUserId" type="id"/>
+    <field name="recordedByUserId" type="id"/>
+    <field name="recordedAt" type="date-time"/>
+    <field name="treatmentsJson" type="text-long"/>
+    <field name="medicationsJson" type="text-long"/>
+    <field name="healthSnapshotJson" type="text-long"/>
+    <index name="IDEA_BILL_CARE_PATIENT"><index-field name="organizationPartyId"/><index-field name="patientId"/></index>
   </entity>
 </entities>
