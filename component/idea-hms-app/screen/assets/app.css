@@ -2319,3 +2319,8 @@ body:not(.auth-page) :is(.app-shell, .drawer) :is(strong, b) {
 .care-history-tabs .tab.active{border-bottom-color:var(--brand-strong);color:var(--brand-strong)}
 
 .patient-care-history [role="tabpanel"][hidden]{display:none}
+.speech-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.bill-treatment-care .speech-row { grid-column: -2 / -1; }
+.speech-row select { width: auto; min-height: 32px; padding: 4px 28px 4px 8px; }
+.speech-row button[aria-pressed="true"] { background: #b42318; color: #fff; }
+@media print { .speech-row { display: none; } }

@@ -1,5 +1,6 @@
 import { createClinicalWorkflow } from "./clinical.js?v=0.2.0-patient-files1";
 // idea HMS: a small Moqui-backed clinic workspace. All records come from the server.
+import { initSpeech } from "./speech.js?v=0.2.0-speech1";
 import "./loading.js?v=0.2.0-r1";
 import { createAuthViews } from "./auth-ui.js?v=0.2.0-workflow-repairs1";
 const $ = (s, root = document) => root.querySelector(s);
@@ -245,6 +246,7 @@ const invoiceStatus = (inv) =>
         : "Unpaid"
     : inv.status;
 
+initSpeech({ api, enabled: () => Boolean(state?.speechEnabled) });
 const clinical = createClinicalWorkflow({
   get state(){return state;},get billDraft(){return billDraft;},
   esc,field,area,select,button,day,memberName,patient,canManage,api,refresh,mutate,
@@ -286,7 +288,7 @@ async function api(path, body) {
         response.status === 413
           ? "This form is too large. Shorten the notes or attach a report."
           : response.status === 429
-          ? "Too many sign-in attempts. Please wait a minute."
+          ? path === "speech" ? "Too many recordings. Please wait a minute." : "Too many sign-in attempts. Please wait a minute."
           : "The server is starting or your session expired. Refresh and try again.",
       );
     }

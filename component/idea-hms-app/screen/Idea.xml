@@ -133,6 +133,22 @@
       }
     ]]></script></actions><default-response type="none"/>
   </transition>
+  <transition name="speech" method="post" begin-transaction="false">
+    <actions><script><![CDATA[
+      ec.web.response.setHeader('Cache-Control','no-store')
+      if (!ec.user.userId) { ec.web.response.setStatus(401); ec.web.sendJsonResponse(groovy.json.JsonOutput.toJson([ok:false,error:'Please sign in.'])); return }
+      try {
+        def payload=ec.web.requestParameters.payload
+        if (!(payload instanceof Map)) throw new IllegalArgumentException('Invalid request.')
+        def out=ec.service.sync().name('idea.ClinicalWorkflowServices.transcribe#Speech').parameters([payload:payload]).call()
+        if (ec.message.hasError() || !out?.result) throw new IllegalArgumentException('Speech unavailable')
+        ec.message.clearAll(); ec.web.sendJsonResponse(out.result)
+      } catch (Exception ignored) {
+        ec.message.clearAll(); ec.web.response.setStatus(400)
+        ec.web.sendJsonResponse(groovy.json.JsonOutput.toJson([ok:false,error:ec.web.request.getAttribute('ideaPublicError') ?: 'Speech to text is not available right now. Please type the note.']))
+      }
+    ]]></script></actions><default-response type="none"/>
+  </transition>
   <transition name="attachment" read-only="true" begin-transaction="false">
     <actions><script><![CDATA[
       ec.web.response.setHeader('Cache-Control','no-store')

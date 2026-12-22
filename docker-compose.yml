@@ -24,8 +24,10 @@ services:
       IDEA_DB_PASSWORD: ${IDEA_DB_PASSWORD}
       IDEA_ENCRYPTION_KEY: ${IDEA_ENCRYPTION_KEY}
       IDEA_ADMIN_PASSWORD: ${IDEA_ADMIN_PASSWORD}
+      IDEA_SPEECH_URL: ${IDEA_SPEECH_URL:-}
       TZ: Asia/Kolkata
       JAVA_TOOL_OPTIONS: -Xms256m -Xmx1024m -Dbitronix.tm.serverId=idea-hms -Duser.timezone=Asia/Kolkata
+    networks: [default, speech]
     depends_on:
       db: { condition: service_healthy }
     volumes:
@@ -45,7 +47,35 @@ services:
       - ./component/idea-hms-app/screen/assets:/usr/share/nginx/html/assets:ro
     security_opt: ["no-new-privileges:true"]
     restart: unless-stopped
+  # Optional private speech to text. See docs/infra/speech/README.md.
+  speech-setup:
+    profiles: [speech-setup]
+    build: ./docs/infra/speech
+    command: ["python", "server.py", "--download"]
+    environment: &speech-model
+      SPEECH_MODEL: mobiuslabsgmbh/faster-whisper-large-v3-turbo
+      SPEECH_MODEL_REVISION: 0a363e9161cbc7ed1431c9597a8ceaf0c4f78fcf
+    volumes: ["speech-models:/models"]
+  speech:
+    profiles: [speech]
+    build: ./docs/infra/speech
+    environment:
+      <<: *speech-model
+      HF_HUB_OFFLINE: "1"
+    volumes: ["speech-models:/models"]
+    # No internet route, so recordings cannot leave this server.
+    networks: [speech]
+    mem_limit: 2g
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    restart: unless-stopped
+networks:
+  speech:
+    internal: true
 volumes:
+  speech-models:
   database:
   runtime-log:
   runtime-tx:
