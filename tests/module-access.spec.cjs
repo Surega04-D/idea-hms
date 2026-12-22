@@ -230,6 +230,7 @@ test("owner assigns View and Manage modules; reads, writes, live revocation and 
   ok(
     await a.api.action("visit.save", {
       visitId: visit.id,
+      revision: 1,
       complaints: "Fictional complaint",
       diagnosis: "Fictional diagnosis",
       complete: true,

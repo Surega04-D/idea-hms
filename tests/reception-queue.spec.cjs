@@ -136,7 +136,9 @@ test.afterAll(async () => {
 let clinic, queueDate;
 const createPatient=async(name)=>ok(await clinic.api.action("patient.save",{name,phone:"0000000000",birthDate:"1990-01-01",sex:"Unknown"})).id;
 const entry=async(id)=>(await clinic.api.state()).queue.find(q=>q.queueEntryId===id);
-test.beforeAll(async()=>{clinic=await tenant("a");queueDate=(await clinic.api.state()).queueDate});
+test.beforeAll(async()=>{clinic=await tenant("a")});
+// Each test starts with the current clinic day, even when the suite crosses midnight.
+test.beforeEach(async()=>{queueDate=(await clinic.api.state()).queueDate});
 
 test("reception registers a patient, gives a token and calls the next patient",async({page})=>{
   const errors=[];page.on("pageerror",e=>errors.push(e.message));

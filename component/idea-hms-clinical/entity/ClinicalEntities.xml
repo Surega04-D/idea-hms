@@ -6,6 +6,7 @@
     <field name="appointmentId" type="id"/>
     <field name="doctorUserId" type="id"/>
     <field name="status" type="text-short" default="'In progress'"/>
+    <field name="revision" type="number-integer" default="1"/>
     <field name="complaints" type="text-long"/>
     <field name="history" type="text-long"/>
     <field name="allergies" type="text-long"/>

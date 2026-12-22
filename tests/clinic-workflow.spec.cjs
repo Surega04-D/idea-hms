@@ -266,6 +266,7 @@ test("patient → appointment → clinical history → credit bill → receipt, 
   ok(
     await doctor.action("visit.save", {
       visitId: visit.id,
+      revision: 1,
       complaints: "Fictional presenting complaint",
       diagnosis: "Fictional verification diagnosis",
       allergies: "No allergy data entered",
