@@ -373,6 +373,21 @@
             [sourceRowId:sourceId,sourceRowKind:sourceKind,serviceId:serviceId,catalogueType:catalogueType,description:description,unit:unit,catalogueUnitPrice:catalogueUnitPrice,unitPrice:price,quantity:quantity,amount:(price*quantity).setScale(2,java.math.RoundingMode.HALF_UP)]
           }
       }
+      // Reconcile every matching medicine line, not just rows carrying client source IDs.
+      // This includes duplicate/manual rows and saved account charges on the same bill.
+      def validateBillSupply = { List lines, Map source ->
+        def prescribed=(source.rows ?: []).findAll { it.sourceRowKind=='medicine' && it.serviceId }.groupBy { it.serviceId }
+        prescribed.each { serviceId, rows ->
+          def supplied=lines.findAll { it.serviceId==serviceId }
+          if(supplied){
+            def medicine=get('ServiceDefinition','serviceId',serviceId)
+            if(rows.any { it.name!=medicine.name || it.unit!=medicine.unit } || supplied.any { it.description!=medicine.name || it.unit!=medicine.unit }) fail('The prescribed medicine name or unit changed. Ask the clinician to review it before billing.')
+            BigDecimal limit=rows.sum { new BigDecimal(it.quantity.toString()) }
+            BigDecimal quantity=supplied.sum { new BigDecimal(it.quantity.toString()) }
+            if(quantity>limit) fail('Supply only the prescribed quantity or less, including all bill rows for this medicine.')
+          }
+        }
+      }
       // All stock mutations share the clinic lock with invoicing and payment allocation.
       def addStock = { medicine, input, boolean opening ->
         if(clinic.pharmacyEnabled=='N')fail('Enable the in-house pharmacy before adding stock.')
@@ -586,8 +601,13 @@
         case 'visit.start': {
           def entry=payload.queueEntryId ? get('QueueEntry','queueEntryId',payload.queueEntryId) : null
           def appt=payload.appointmentId ? get('Appointment','appointmentId',payload.appointmentId) : entry?.appointmentId ? get('Appointment','appointmentId',entry.appointmentId) : null
+          if(!entry && appt){
+            def matches=todayQueue().findAll { it.appointmentId==appt.appointmentId && it.patientId==appt.patientId && it.status in ['Waiting','Called'] }
+            if(matches.size()>1)fail('This appointment has multiple active check-ins. Ask reception to resolve the queue.')
+            entry=matches ? matches[0] : null
+          }
           if(!entry && !appt)fail('Choose a called patient or appointment.')
-          if(entry && (entry.queueDate!=today || entry.status!='Called'))fail('Call this patient before starting the visit.')
+          if(entry && (entry.queueDate!=today || !(entry.status in ['Waiting','Called'])))fail('Call this patient before starting the visit.')
           if(entry && appt && (entry.patientId!=appt.patientId || entry.appointmentId!=appt.appointmentId))fail('Choose the appointment linked to this queue token.')
           def existing=entry ? query('Visit').condition('queueEntryId',entry.queueEntryId).one() : null
           if(!existing && appt)existing=query('Visit').condition('appointmentId',appt.appointmentId).one()
@@ -595,8 +615,15 @@
           def doctor=get('Membership','userId',doctorId)
           if(doctor.active!='Y' || !(doctor.role in ['DOCTOR','OWNER']))fail('Select an active clinician.')
           if(role=='DOCTOR' && doctorId!=ec.user.userId)fail('Only the assigned doctor can start this consultation.')
+          if(existing && existing.organizationPartyId!=org)fail('Visit not found in your clinic.')
+          if(entry && (!existing || existing.status=='In progress') && entry.status=='Waiting'){
+            def entries=todayQueue()
+            def next=entries.findAll { it.status=='Waiting' }.sort { a,b -> (a.arrivedAt <=> b.arrivedAt) ?: (a.tokenNumber <=> b.tokenNumber) }.find()
+            if(entries.any { it.status=='Called' } || next?.queueEntryId!=entry.queueEntryId)fail('Start patients in queue order. Finish or skip the current patient first.')
+            entry.status='Called';entry.calledAt=now;entry.update()
+          }
           if(existing){
-            if(existing.organizationPartyId!=org)fail('Visit not found in your clinic.')
+            if(existing.status=='Completed' && entry)ec.service.sync().name('idea.ClinicalWorkflowServices.finish#Visit').parameters([visitId:existing.visitId,prepareBill:false]).call()
             if(entry && !existing.queueEntryId && existing.status=='In progress'){existing.queueEntryId=entry.queueEntryId;existing.revision=((existing.revision ?: 1) as int)+1;existing.update()}
             target=existing.visitId;break
           }
@@ -716,6 +743,7 @@
             }
             if (payload.lines) validated.addAll(validateLines(payload.lines,snapshots,source.rows ?: []))
           } else { validated=validateLines(payload.lines,snapshots,source.rows ?: []) }
+          validateBillSupply(validated,source ?: [:])
           if(clinic.pharmacyEnabled=='N' && validated.any { it.catalogueType=='medicine' })fail('Medicine charges are disabled for external prescriptions.')
           if (validated.size() > 30) fail('A bill can contain at most 30 items in total.')
           def total = sum(validated)
@@ -773,6 +801,10 @@
           def invoice = get('Invoice','invoiceId',payload.invoiceId)
           if (invoice.status != 'Draft') fail('Only a draft bill can be issued.')
           if (payload.draftVersion != null && payload.draftVersion.toString() != ((invoice.draftVersion ?: 1) as int).toString()) fail('This draft changed. Reopen it before issuing.')
+          if(invoice.visitId){
+            def source=ec.service.sync().name('idea.ClinicalWorkflowServices.get#BillSource').parameters([visitId:invoice.visitId,patientId:invoice.patientId,invoiceId:invoice.invoiceId]).call().source
+            validateBillSupply(query('InvoiceLine').condition('invoiceId',invoice.invoiceId).list(),source ?: [:])
+          }
           int number=clinic.nextInvoice as int; clinic.nextInvoice=number+1; clinic.update()
           def planned=invoice.draftPaymentsJson ? new groovy.json.JsonSlurper().parseText(invoice.draftPaymentsJson) : []
           def payments=paymentRows([payments:planned])
