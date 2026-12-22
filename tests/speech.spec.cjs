@@ -227,3 +227,31 @@ test("dictated words are added to care notes and never to medicines", async ({ p
   }
   expect((await clinic.api.state()).invoices).toHaveLength(0);
 });
+
+test("words appear at pauses while the clinician is still speaking", async ({ page }) => {
+  // Chrome's test microphone never pauses, so simulate four seconds of speech and then a one second pause.
+  await page.addInitScript(() => {
+    AnalyserNode.prototype.getFloatTimeDomainData = (wave) => wave.fill(performance.now() % 5000 < 4000 ? 0.2 : 0.001);
+  });
+  const languages = [];
+  await page.context().addCookies((await clinic.api.context.storageState()).cookies);
+  await page.route("**/state*", async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...(await response.json()), speechEnabled: true } });
+  });
+  await page.route("**/speech", async (route) => {
+    languages.push(route.request().postDataJSON().payload.language);
+    await route.fulfill({ json: { ok: true, text: `part${languages.length}`, language: "ta" } });
+  });
+  await page.goto("/#/billing/invoices/new");
+  const note = page.getByLabel("Care notes", { exact: true }).first();
+  const button = page.locator(".speech-row").first().getByRole("button");
+  await button.click();
+  await expect(note).toHaveValue(/^part1 part2/);
+  await expect(button).toHaveText("Stop");
+  await button.click();
+  await expect(button).toHaveText("Speak");
+  // Auto finds the language in the first part only.
+  expect(languages.slice(0, 2)).toEqual(["", "ta"]);
+  expect(await note.inputValue()).toBe(languages.map((_, i) => `part${i + 1}`).join(" "));
+});

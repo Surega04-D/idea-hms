@@ -15,20 +15,12 @@ export function encodeWav(samples, rate = 16000) {
 }
 
 async function toWavBase64(blob) {
-  const context = new AudioContext();
-  try {
-    const clip = await context.decodeAudioData(await blob.arrayBuffer());
-    const length = Math.min(Math.ceil(clip.duration * 16000), 60 * 16000);
-    const offline = new OfflineAudioContext(1, length, 16000);
-    const source = offline.createBufferSource();
-    source.buffer = clip; source.connect(offline.destination); source.start();
-    const wav = encodeWav((await offline.startRendering()).getChannelData(0));
-    let binary = "";
-    for (let i = 0; i < wav.length; i += 32768) binary += String.fromCharCode(...wav.subarray(i, i + 32768));
-    return btoa(binary);
-  } finally {
-    context.close();
-  }
+  // An offline context decodes straight to 16 kHz without opening the speakers, which can take seconds.
+  const clip = await new OfflineAudioContext(1, 1, 16000).decodeAudioData(await blob.arrayBuffer());
+  const wav = encodeWav(clip.getChannelData(0).subarray(0, 60 * 16000));
+  let binary = "";
+  for (let i = 0; i < wav.length; i += 32768) binary += String.fromCharCode(...wav.subarray(i, i + 32768));
+  return btoa(binary);
 }
 
 export function initSpeech({ api, enabled }) {
@@ -36,66 +28,98 @@ export function initSpeech({ api, enabled }) {
 
   function release(job) {
     clearTimeout(job.timer);
+    clearInterval(job.meter);
     job.stream?.getTracks().forEach((track) => track.stop());
+    if (job.context?.state !== "closed") job.context?.close();
     if (active === job) active = null;
   }
   function show(row, label, status = "", recording = false) {
     const button = row.querySelector("button");
-    button.textContent = label;
+    button.querySelector("span").textContent = label;
     button.setAttribute("aria-pressed", String(recording));
     row.querySelector("[role=status]").textContent = status;
   }
   async function start(row, note) {
     const status = row.querySelector("[role=status]");
     if (active) { status.textContent = "Finish the other recording first."; return; }
-    const job = (active = { row, note, chunks: [] });
+    const job = (active = { row, note, queue: Promise.resolve(), pending: 0, peak: 0, language: row.querySelector("select").value });
     try {
       if (!navigator.mediaDevices?.getUserMedia) throw new Error("Speech needs a secure (https) address.");
       job.stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       if (!note.isConnected) { release(job); return; }
-      job.recorder = new MediaRecorder(job.stream);
-      job.recorder.ondataavailable = (event) => job.chunks.push(event.data);
-      job.recorder.onstop = () => finish(job);
-      job.recorder.start();
+      job.context = new AudioContext();
+      job.analyser = job.context.createAnalyser();
+      job.context.createMediaStreamSource(job.stream).connect(job.analyser);
+      record(job);
+      job.meter = setInterval(() => listen(job), 50);
       job.timer = setTimeout(() => stop(job), MAX_MS);
-      show(row, "Stop", "Listening… up to 1 minute.", true);
+      show(row, "Stop", "Listening… text appears when you pause. Up to 1 minute.", true);
     } catch (error) {
       release(job);
       show(row, "Speak", error.name === "NotAllowedError" ? "Allow the microphone in your browser to use Speak." : error.name === "NotFoundError" ? "No microphone was found." : error.message);
     }
   }
+  // Each part is a complete recording, so it can be transcribed while the next one is spoken.
+  // The next part starts before the last one stops, so no word is clipped between them.
+  function record(job, previous) {
+    const chunks = [];
+    const part = { loud: 0, quiet: 0, began: Date.now() };
+    const recorder = new MediaRecorder(job.stream);
+    recorder.ondataavailable = (event) => chunks.push(event.data);
+    recorder.onstart = () => previous?.state === "recording" && previous.stop();
+    recorder.onstop = () => {
+      if (!job.sent || part.loud > job.peak / 4) send(job, new Blob(chunks, { type: recorder.mimeType }));
+      if (job.recorder === recorder) finish(job);
+    };
+    recorder.start();
+    Object.assign(job, { recorder, previous, part });
+  }
+  // Cut only in a pause, and only when the last part is done, so a slow server gets fewer, longer parts.
+  function listen(job) {
+    const { part, recorder } = job;
+    const wave = new Float32Array(job.analyser.fftSize);
+    job.analyser.getFloatTimeDomainData(wave);
+    const level = Math.sqrt(wave.reduce((sum, value) => sum + value * value, 0) / wave.length);
+    job.peak = Math.max(level, job.peak * 0.999);
+    part.loud = Math.max(level, part.loud);
+    part.quiet = level < job.peak / 12 ? part.quiet + 1 : 0;
+    // Cut 0.2 seconds into a pause: waiting longer would split the next word.
+    if (part.quiet >= 4 && !job.pending && part.loud > job.peak / 4 && Date.now() - part.began > 3000 && recorder.state === "recording") record(job, recorder);
+  }
   function stop(job) {
-    if (job.recorder?.state === "recording") job.recorder.stop();
+    for (const recorder of [job.previous, job.recorder]) if (recorder?.state === "recording") recorder.stop();
+  }
+  function send(job, blob) {
+    job.sent = true;
+    job.pending += 1;
+    job.queue = job.queue.then(async () => {
+      if (job.error || !job.note.isConnected) return;
+      const { text, language } = await api("speech", { payload: { audioBase64: await toWavBase64(blob), language: job.language } });
+      // Auto finds the language once; repeating it would double the wait.
+      job.language ||= text ? language || "" : "";
+      if (!text) return;
+      const next = [job.note.value.trimEnd(), text].filter(Boolean).join(" ");
+      if (job.note.maxLength > 0 && next.length > job.note.maxLength) throw new Error("The note is full. Shorten it and try again.");
+      job.note.value = next;
+      job.note.dispatchEvent(new Event("input", { bubbles: true }));
+      job.added = true;
+    }).catch((error) => {
+      job.error ||= error;
+      stop(job);
+    }).finally(() => { job.pending -= 1; });
   }
   async function finish(job) {
-    const { row, note } = job;
+    const { row } = job;
+    clearInterval(job.meter);
     clearTimeout(job.timer);
     job.stream.getTracks().forEach((track) => track.stop());
     const button = row.querySelector("button");
-    let message;
-    try {
-      if (!note.isConnected) return;
-      button.disabled = true;
-      show(row, "Speak", "Turning speech into text…");
-      const audioBase64 = await toWavBase64(new Blob(job.chunks, { type: job.recorder.mimeType }));
-      const { text } = await api("speech", { payload: { audioBase64, language: row.querySelector("select").value } });
-      if (!text) message = "No speech was heard. Try again.";
-      else {
-        const next = [note.value.trimEnd(), text].filter(Boolean).join(" ");
-        if (note.maxLength > 0 && next.length > note.maxLength) message = "The note is full. Shorten it and try again.";
-        else {
-          note.value = next;
-          note.dispatchEvent(new Event("input", { bubbles: true }));
-          message = "Added. Check names and numbers before saving.";
-        }
-      }
-    } catch (error) {
-      message = error.message;
-    } finally {
-      release(job);
-      button.disabled = false;
-      show(row, "Speak", message);
-    }
+    button.disabled = true;
+    show(row, "Speak", "Turning speech into text…");
+    await job.queue;
+    release(job);
+    button.disabled = false;
+    show(row, "Speak", job.error ? `${job.error.message}${job.added ? " Earlier words were added." : ""}` : job.added ? "Added. Check names and numbers before saving." : "No speech was heard. Try again.");
   }
   function enhance() {
     if (active && !active.note.isConnected) stop(active);
@@ -106,7 +130,7 @@ export function initSpeech({ api, enabled }) {
       const name = note.getAttribute("aria-label") || note.closest("label")?.firstChild?.textContent || "note";
       const row = document.createElement("div");
       row.className = "speech-row full";
-      row.innerHTML = '<button type="button" class="btn small" aria-pressed="false">Speak</button><select><option value="">Auto</option><option value="en">English</option><option value="ta">தமிழ்</option></select><span class="muted small" role="status"></span>';
+      row.innerHTML = '<button type="button" class="btn small" aria-pressed="false"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg><span>Speak</span></button><select><option value="">Auto</option><option value="en">English</option><option value="ta">தமிழ்</option></select><span class="muted small" role="status"></span>';
       // A title describes which note this is without repeating the note's own label.
       row.querySelector("button").title = name.trim();
       const language = row.querySelector("select");

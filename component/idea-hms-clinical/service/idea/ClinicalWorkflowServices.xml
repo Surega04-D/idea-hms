@@ -248,7 +248,8 @@
       if (status==503) fail('Speech to text is busy. Try again in a moment.')
       if (status==400) fail('The recording could not be used. Record up to one minute and try again.')
       if (status!=200) fail('Speech to text is not available right now. Please type the note.')
-      result=[ok:true,text:new groovy.json.JsonSlurper().parseText(body).text ?: '']
+      def heard=new groovy.json.JsonSlurper().parseText(body)
+      result=[ok:true,text:heard.text ?: '',language:heard.language ?: '']
     ]]></script></actions>
   </service>
 </services>

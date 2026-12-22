@@ -650,6 +650,17 @@ textarea {
   min-height: 84px;
   line-height: 1.6;
 }
+/* Safari ignores height and padding on its built-in select, so draw our own arrow. */
+select:not([multiple]) {
+  appearance: none;
+  -webkit-appearance: none;
+  padding-right: 34px;
+  background-image: linear-gradient(45deg, transparent 50%, #546979 50%),
+    linear-gradient(-45deg, transparent 50%, #546979 50%);
+  background-size: 5px 5px;
+  background-position: right 17px center, right 12px center;
+  background-repeat: no-repeat;
+}
 label {
   font-size: 12px;
   color: #546979;
@@ -2319,8 +2330,24 @@ body:not(.auth-page) :is(.app-shell, .drawer) :is(strong, b) {
 .care-history-tabs .tab.active{border-bottom-color:var(--brand-strong);color:var(--brand-strong)}
 
 .patient-care-history [role="tabpanel"][hidden]{display:none}
-.speech-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+/* Bill items: one clear row for the item, then a separate care section. */
+@media (min-width: 601px) {
+  .bill-compose .bill-line.item { grid-template-columns: minmax(130px, 1fr) 84px 112px 116px 40px; gap: 16px 12px; align-items: end; }
+}
+.bill-compose .bill-line.item > [data-action="line-remove"] { min-height: 40px; padding-inline: 0; justify-content: center; }
+.bill-compose .bill-line.item + .bill-line.item { padding-top: 24px; margin-top: 24px; }
+.bill-treatment-care { grid-template-columns: minmax(150px, 220px) minmax(0, 1fr); gap: 12px 16px; align-items: start; margin-top: 4px; padding: 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); }
+.bill-treatment-care textarea { min-height: 104px; }
+@media (max-width: 600px) {
+  .bill-compose .bill-line.item { gap: 14px 8px; }
+  .bill-treatment-care { grid-template-columns: minmax(0, 1fr); }
+}
+
+.speech-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
 .bill-treatment-care .speech-row { grid-column: -2 / -1; }
-.speech-row select { width: auto; min-height: 32px; padding: 4px 28px 4px 8px; }
-.speech-row button[aria-pressed="true"] { background: #b42318; color: #fff; }
+.speech-row :is(button, select) { min-height: 36px; }
+.speech-row select { width: auto; padding-block: 5px; }
+.speech-row button[aria-pressed="true"] { background: #b42318; border-color: #b42318; color: #fff; }
+.speech-row [role="status"] { flex: 1 1 200px; }
+.speech-row [role="status"]:empty { display: none; }
 @media print { .speech-row { display: none; } }

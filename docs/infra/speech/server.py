@@ -37,11 +37,12 @@ def load_model():
     from faster_whisper import WhisperModel
 
     return WhisperModel(
-        os.getenv("SPEECH_MODEL", "mobiuslabsgmbh/faster-whisper-large-v3-turbo"),
+        os.getenv("SPEECH_MODEL", "Systran/faster-whisper-small"),
         revision=os.getenv("SPEECH_MODEL_REVISION") or None,
         device="cpu",
         compute_type="int8",
-        cpu_threads=int(os.getenv("SPEECH_THREADS", "4")),
+        # More threads are slower when other programs are busy. Raise this on a dedicated server.
+        cpu_threads=int(os.getenv("SPEECH_THREADS", "2")),
     )
 
 
@@ -73,10 +74,15 @@ class Handler(BaseHTTPRequestHandler):
         if not self.busy.acquire(timeout=60):
             return self.reply(503, {"error": "Speech to text is busy."})
         try:
+            language = query
+            if language not in LANGUAGES:
+                # Only consider supported languages; short clips are easily mistaken for others.
+                scores = dict(self.model.detect_language(samples)[2])
+                language = max(LANGUAGES, key=lambda code: scores.get(code, 0))
             # The silence filter stops Whisper inventing words for an empty recording.
-            segments, info = self.model.transcribe(
+            segments, _ = self.model.transcribe(
                 samples,
-                language=query if query in LANGUAGES else None,
+                language=language,
                 beam_size=1,
                 temperature=0,  # One pass only; retries could take minutes.
                 vad_filter=True,
@@ -85,7 +91,7 @@ class Handler(BaseHTTPRequestHandler):
             text = " ".join(part.text.strip() for part in segments).strip()
         finally:
             self.busy.release()
-        self.reply(200, {"text": text, "language": info.language})
+        self.reply(200, {"text": text, "language": language})
 
     def log_message(self, *args):
         pass

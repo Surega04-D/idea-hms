@@ -53,8 +53,8 @@ services:
     build: ./docs/infra/speech
     command: ["python", "server.py", "--download"]
     environment: &speech-model
-      SPEECH_MODEL: mobiuslabsgmbh/faster-whisper-large-v3-turbo
-      SPEECH_MODEL_REVISION: 0a363e9161cbc7ed1431c9597a8ceaf0c4f78fcf
+      SPEECH_MODEL: ${SPEECH_MODEL:-Systran/faster-whisper-small}
+      SPEECH_MODEL_REVISION: ${SPEECH_MODEL_REVISION:-536b0662742c02347bc0e980a01041f333bce120}
     volumes: ["speech-models:/models"]
   speech:
     profiles: [speech]
@@ -62,6 +62,7 @@ services:
     environment:
       <<: *speech-model
       HF_HUB_OFFLINE: "1"
+      SPEECH_THREADS: ${SPEECH_THREADS:-2}
     volumes: ["speech-models:/models"]
     # No internet route, so recordings cannot leave this server.
     networks: [speech]
