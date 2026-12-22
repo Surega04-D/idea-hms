@@ -160,7 +160,7 @@ async function treatment(name='QA root canal'){return ok(await clinic.api.action
 async function medicine(name='QA prescribed medicine',stock=0){return ok(await clinic.api.action('medicine.save',{name,unit:'tablet',unitPrice:10,openingStock:stock,...(stock?{batchNumber:'SOP-B1',expiryDate:'2099-12-31'}:{})})).id;}
 const rx=(serviceId,quantity=6)=>({rowId:crypto.randomUUID(),serviceId,medicineName:'External prescribed medicine',unit:'tablet',quantity,dose:'Clinician dose',frequency:'After meals as prescribed',duration:'3 days',instructions:'Doctor instructions'});
 const work=(serviceId)=>({rowId:crypto.randomUUID(),serviceId,quantity:1,workDone:'Access prepared and cleaned',tooth:'16',nextStep:'Review',billable:true});
-const png='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a4f8AAAAASUVORK5CYII=';
+const png='iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAE0lEQVR4nGP8//8/AwMDEwMYAAAkBgMBXaJOiAAAAABJRU5ErkJggg==';
 async function upload(api,v,data=png,name='xray.png',key=crypto.randomUUID()){
   return (await api.context.post('/attachment-upload',{data:{payload:{visitId:v.visitId,dataBase64:data,fileName:name,tooth:'16',category:'X-ray'},requestKey:key},headers:{'X-CSRF-Token':api.csrf},timeout:60000})).json();
 }
