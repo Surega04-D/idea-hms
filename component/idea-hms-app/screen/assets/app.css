@@ -2277,3 +2277,28 @@ body:not(.auth-page) :is(.app-shell, .drawer) :is(strong, b) {
   max-width: 100%;
   overflow-wrap: anywhere;
 }
+
+/* Optional clinical sections use the same spacing, type and controls as patient forms. */
+.sop-section{border:1px solid var(--border,#dce4ea);border-radius:12px;padding:18px}
+.sop-section summary{cursor:pointer;font-weight:600;margin-bottom:12px}
+.sop-entry{min-width:0;border:1px solid var(--border,#dce4ea);border-radius:10px;padding:16px;margin:16px 0}
+.sop-entry legend{padding:0 6px;font-weight:600}
+.sop-files>div,.sop-ready{padding:12px 0;border-bottom:1px solid var(--border,#dce4ea);gap:12px;flex-wrap:wrap}
+.sop-files a{overflow-wrap:anywhere;text-align:left}
+.sop-note{padding:12px 0;white-space:pre-wrap}
+.sop-history dd,.prescription-print td{white-space:pre-wrap;overflow-wrap:anywhere}
+.sop-history:empty{display:none}
+@media(max-width:600px){.sop-section{padding:12px}.prescription-print table{font-size:12px}}
+@media print{.prescription-print{break-inside:auto}.prescription-print tr{break-inside:avoid}}
+
+.bill-items-print{max-width:100%;margin:0}
+@media(max-width:600px){.bill-items-print table{min-width:520px}}
+@media print{.bill-items-print{overflow:visible}.bill-items-print table{min-width:0;width:100%}}
+/* A print drawer follows #app in the DOM; hide the shell's viewport-height spacer. */
+@media print{
+  html,body{background:#fff!important}
+  body.dialog-open{overflow:visible!important}
+  body.dialog-open #app{display:none!important}
+  .app-shell{min-height:0!important}
+  .modal-backdrop{backdrop-filter:none!important}
+}

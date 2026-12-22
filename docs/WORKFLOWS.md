@@ -95,3 +95,11 @@ Open a bill or receipt and select Print. The print view includes clinic details 
 A bill can record a date-only follow-up, book an available time with Appointment Manage access, or link an existing appointment. Date-only notes appear in Appointments as Time not set. Editing a bill's appointment link does not cancel a real booking; manage that booking in Appointments. The bill shows the linked booking's current date, time, dentist and status, including for billing staff without access to the appointment list.
 
 Return to the same patient record for the next appointment, prior history or outstanding dues. Backup-IdeaHms.ps1 saves a PostgreSQL dump under .local/backups; keep a protected off-device copy plus the installation settings.
+
+## Consultation to bill
+
+See [Simple clinic SOP](CLINIC-SOP.md) for the complete reception, consultation,
+X-ray, prescription and billing workflow. A called walk-in can start a clinical
+visit without an appointment. Completing the linked visit closes its queue token
+and optionally prepares a billing request. Reception confirms actual medicine
+supply; prescription quantities are never an automatic stock deduction.

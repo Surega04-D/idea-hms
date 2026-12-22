@@ -5,7 +5,7 @@
   "type": "module",
   "description": "A focused clinic HMS by Ideastone Technologies, built as Moqui components.",
   "scripts": {
-    "check": "python scripts/check.py",
+    "check": "node scripts/check.mjs",
     "test": "playwright test",
     "test:headed": "playwright test --headed"
   },

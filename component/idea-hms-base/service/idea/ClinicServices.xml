@@ -15,7 +15,9 @@
       boolean clinical = has('clinical.view')
       boolean billing = has('billing.view')
       def clinic = ec.entity.find('idea.hms.Clinic').condition('organizationPartyId',org).disableAuthz().one()
-      def patients = has('patients.view') ? rows('Patient').collect { clean(it,['patientId','mrn','name','birthDate','sex','phone','address','createdAt']) } : []
+      def patientRecords=has('patients.view') ? rows('Patient') : []
+      def patients = has('patients.view') ? patientRecords.collect { clean(it,['patientId','mrn','name','birthDate','sex','phone','address','createdAt']) } : []
+      if (clinical || has('patients.manage')) patients.each { p -> def original=patientRecords.find { it.patientId==p.patientId }; p.healthHistory=original?.healthHistoryJson ? new groovy.json.JsonSlurper().parseText(original.healthHistoryJson) : [:] }
       def memberships = has('patients.view') || access.role == 'OWNER' ? rows('Membership') : []
       // Historical attribution survives staff deactivation; only active members remain selectable.
       def memberNames = memberships.collectEntries { [(it.userId):it.displayName] }
@@ -36,7 +38,7 @@
       def queueRecords=recordDay == queueDate ? queue : readQueue(recordDay)
       def queueSummary=[total:queueRecords.size(),walkIns:queueRecords.count { it.arrivalType == 'Walk-in' },appointments:queueRecords.count { it.arrivalType == 'Appointment' },completed:queueRecords.count { it.status == 'Completed' },waiting:queueRecords.count { it.status in ['Waiting','Called'] },unrecorded:queueRecords.count { !it.arrivalType }]
       def visitRecords = clinical || has('appointments.view') ? rows('Visit') : []
-      def visits = clinical ? visitRecords.collect { clean(it,['visitId','patientId','appointmentId','doctorUserId','status','revision','complaints','history','allergies','vitals','diagnosis','prescription','plan','followUp','startedAt','completedAt']) } : []
+      def visits = clinical ? visitRecords.collect { clean(it,['visitId','patientId','appointmentId','doctorUserId','status','revision','queueEntryId','healthSnapshotJson','treatmentsJson','medicationsJson','complaints','history','allergies','vitals','diagnosis','prescription','plan','followUp','startedAt','completedAt']) } : []
       visits.each { it.revision=(it.revision ?: 1) as int }
       def amendments = clinical ? rows('VisitAmendment').collect { clean(it,['amendmentId','visitId','userId','note','createdAt']) } : []
       def catalogue = billing || has('treatments.view') || has('medicines.view') ? rows('ServiceDefinition') : []
@@ -115,8 +117,9 @@
         balances[p.patientId] = [billed:gross,paid:paid,received:received,due:gross-paid,advance:received-paid,billable:sum(charges.findAll { it.patientId == p.patientId && it.status == 'Billable' }),draft:invoices.findAll { it.patientId == p.patientId && it.status == 'Draft' }.sum { it.total ?: BigDecimal.ZERO } ?: BigDecimal.ZERO]
       }
       invoices.each { inv -> inv.paid = sum(allocations.findAll { it.invoiceId == inv.invoiceId }); inv.due = inv.status == 'Issued' ? inv.total-inv.paid : BigDecimal.ZERO }
-      result = [ok:true,mode:'clinic',user:[userId:ec.user.userId,name:access.displayName,role:access.role,permissions:access.permissions,isPlatformAdmin:access.isPlatformAdmin],clinic:clean(new LinkedHashMap(clinic),['name','phone','address','description','clinicType','pincode','gstNumber']),patients:patients,members:members,memberNames:memberNames,appointments:appointments,queue:queue,queueDate:queueDate.toString(),queueRecords:queueRecords,queueRecordDate:recordDay.toString(),queueSummary:queueSummary,serverNow:queueNow,followUps:followUps,visits:visits,amendments:amendments,schedules:has('appointments.view') || access.role == 'OWNER' ? rows('DoctorSchedule') : [],services:services,medicines:medicines,medicineBatches:medicineBatches,charges:charges,invoices:invoices,lines:lines,receipts:receipts,refunds:refunds,balances:balances,
+      result = [ok:true,mode:'clinic',user:[userId:ec.user.userId,name:access.displayName,role:access.role,permissions:access.permissions,isPlatformAdmin:access.isPlatformAdmin],clinic:clean(new LinkedHashMap(clinic),['name','phone','address','description','clinicType','pincode','gstNumber','pharmacyEnabled']),patients:patients,members:members,memberNames:memberNames,appointments:appointments,queue:queue,queueDate:queueDate.toString(),queueRecords:queueRecords,queueRecordDate:recordDay.toString(),queueSummary:queueSummary,serverNow:queueNow,followUps:followUps,visits:visits,amendments:amendments,schedules:has('appointments.view') || access.role == 'OWNER' ? rows('DoctorSchedule') : [],services:services,medicines:medicines,medicineBatches:medicineBatches,charges:charges,invoices:invoices,lines:lines,receipts:receipts,refunds:refunds,balances:balances,
         audit:access.role == 'OWNER' ? rows('AuditEvent').sort { a,b -> b.createdAt <=> a.createdAt }.take(100).collect { clean(it,['action','targetId','userId','createdAt']) } : []]
+      result.putAll(ec.service.sync().name('idea.ClinicalWorkflowServices.get#Context').call().clinicalContext ?: [:])
       ec.entity.makeValue('idea.hms.AuditEvent').setAll([auditEventId:UUID.randomUUID().toString(),organizationPartyId:org,userId:ec.user.userId,action:clinical ? 'clinical.workspace.read' : 'workspace.read',createdAt:ec.user.nowTimestamp]).create()
     ]]></script></actions>
   </service>
@@ -145,7 +148,7 @@
       def actionPermissions=[
         'patient.save':'patients.manage',
         'appointment.book':'appointments.manage','appointment.reschedule':'appointments.manage','appointment.status':'appointments.manage','queue.join':'appointments.manage','queue.register':'appointments.manage','queue.callNext':'appointments.manage','queue.finish':'appointments.manage','queue.skip':'appointments.manage','queue.cancel':'appointments.manage',
-        'visit.start':'clinical.manage','visit.save':'clinical.manage','visit.amend':'clinical.manage',
+        'attachment.save':'clinical.manage','attachment.archive':'clinical.manage','visit.billDismiss':'billing.manage','visit.start':'clinical.manage','visit.save':'clinical.manage','visit.amend':'clinical.manage',
         'service.save':'treatments.manage','service.status':'treatments.manage','medicine.save':'medicines.manage','medicine.status':'medicines.manage','medicine.stock.add':'medicines.manage',
         'charge.create':'billing.manage','charge.cancel':'billing.manage',
         'invoice.create':'billing.manage','invoice.checkout':'billing.manage','invoice.update':'billing.manage','invoice.issue':'billing.manage','receipt.create':'billing.manage','advance.apply':'billing.manage'
@@ -308,7 +311,7 @@
         def selected=ec.service.sync().name('idea.SecurityServices.resolve#Permissions').parameters([role:staffRole,permissionsJson:groovy.json.JsonOutput.toJson(payload.permissions)]).call().permissions
         groovy.json.JsonOutput.toJson(selected)
       }
-      def validateLines = { inputLines, Map snapshots=[:] ->
+      def validateLines = { inputLines, Map snapshots=[:], List sourceRows=[] ->
           if (!(inputLines instanceof List) || inputLines.size() < 1 || inputLines.size() > 30) fail('Add between 1 and 30 bill items.')
           def seen=[]
           inputLines.collect { line ->
@@ -355,12 +358,24 @@
               unit=(line.unit == null ? 'item' : line.unit.toString().trim())
               if (!unit || unit.length() > 30) fail('Enter a unit of up to 30 characters for each custom item.')
             }
+            if (catalogueType=='medicine' && clinic.pharmacyEnabled=='N') fail('This clinic prescribes medicines externally. Medicine charges are disabled.')
+            String sourceId=line.sourceRowId ?: (line.invoiceLineId ? snapshots[line.invoiceLineId]?.sourceRowId : null)
+            String sourceKind=null
+            if(sourceId){
+              def source=sourceRows.find { it.sourceRowId==sourceId }
+              if(!source || source.serviceId!=serviceId || seen.contains('source:'+sourceId))fail('Choose each item from this visit once.')
+              if(source.name!=description || source.unit!=unit)fail('The catalogue name or unit changed after this visit. Ask the clinician to review the item before billing it.')
+              if(source.sourceRowKind=='treatment' && quantity!=new BigDecimal(source.quantity.toString()))fail('Treatment quantity must match the finished consultation.')
+              if(source.sourceRowKind=='medicine' && quantity>new BigDecimal(source.quantity.toString()))fail('Supply only the prescribed quantity or less.')
+              sourceKind=source.sourceRowKind;seen.add('source:'+sourceId)
+            }
             // Store snapshots: later catalogue changes never rewrite existing draft or issued bills.
-            [serviceId:serviceId,catalogueType:catalogueType,description:description,unit:unit,catalogueUnitPrice:catalogueUnitPrice,unitPrice:price,quantity:quantity,amount:(price*quantity).setScale(2,java.math.RoundingMode.HALF_UP)]
+            [sourceRowId:sourceId,sourceRowKind:sourceKind,serviceId:serviceId,catalogueType:catalogueType,description:description,unit:unit,catalogueUnitPrice:catalogueUnitPrice,unitPrice:price,quantity:quantity,amount:(price*quantity).setScale(2,java.math.RoundingMode.HALF_UP)]
           }
       }
       // All stock mutations share the clinic lock with invoicing and payment allocation.
       def addStock = { medicine, input, boolean opening ->
+        if(clinic.pharmacyEnabled=='N')fail('Enable the in-house pharmacy before adding stock.')
         def quantity=money(input.quantity)
         if (quantity <= 0) fail('Stock quantity must be greater than zero.')
         String number=(input.batchNumber ?: '').toString().trim()
@@ -382,6 +397,8 @@
           if (line.serviceId) {
             def medicine=get('ServiceDefinition','serviceId',line.serviceId)
             if (medicine.catalogueType == 'medicine') {
+              if(clinic.pharmacyEnabled=='N')fail('This clinic prescribes externally. Remove medicine charges before issuing the bill.')
+              if(line.sourceRowId && medicine.name!=line.description)fail('The prescribed medicine name changed. Ask the clinician to review it before issuing.')
               if (medicine.active != 'Y') fail('This medicine is archived. Reactivate it before issuing the bill.')
               if (line.unit != medicine.unit) fail('The medicine unit changed. Reselect it before issuing the bill.')
               def batches=query('MedicineBatch').condition('serviceId',medicine.serviceId).list().findAll { it.onHand>0 && !it.expiryDate.toLocalDate().isBefore(java.time.LocalDate.now()) }.sort { a,b -> (a.expiryDate <=> b.expiryDate) ?: (a.createdAt <=> b.createdAt) ?: (a.batchId <=> b.batchId) }
@@ -442,6 +459,12 @@
           def existingPatient=payload.patientId ? get('Patient','patientId',payload.patientId) : null
           boolean unknownBirthAllowed=existingPatient && !existingPatient.birthDate
           def fields = [name:text('name',200,true),phone:text('phone',30,true),sex:text('sex',20,true),address:text('address',2000),birthDate:unknownBirthAllowed && !payload.birthDate ? null : date(payload.birthDate)]
+          if(payload.containsKey('healthHistory')){
+            if(!(payload.healthHistory instanceof Map))fail('Check the health history.')
+            def health=[:]
+            ['conditions','previousTreatments','allergies','currentMedicines','operations','familyHistory'].each { key -> String value=(payload.healthHistory[key] ?: '').toString().trim();if(value.length()>5000)fail('Keep each health history entry within 5,000 characters.');health[key]=value }
+            fields.healthHistoryJson=groovy.json.JsonOutput.toJson(health)
+          }
           if (!(fields.sex in ['Female','Male','Other','Unknown'])) fail('Choose a valid sex.')
           if (fields.birthDate && fields.birthDate.after(new java.util.Date())) fail('Birth date must not be in the future.')
           if (!(fields.phone ==~ /[+0-9() .-]{6,30}/)) fail('Enter a valid phone number.')
@@ -542,15 +565,45 @@
           }
           break
         }
+        case 'attachment.save': {
+          target=ec.service.sync().name('idea.ClinicalWorkflowServices.save#Attachment').parameters([payload:payload]).call().attachmentId
+          break
+        }
+        case 'attachment.archive': {
+          def file=get('ClinicalAttachment','attachmentId',payload.attachmentId)
+          def visit=get('Visit','visitId',file.visitId)
+          if(role=='DOCTOR' && visit.doctorUserId!=ec.user.userId)fail('Only the treating doctor can archive this file.')
+          if(file.archived=='Y')fail('This file is already archived.')
+          file.archived='Y';file.archiveReason=text('reason',1000,true);file.update();target=file.attachmentId
+          break
+        }
+        case 'visit.billDismiss': {
+          def request=get('VisitBillRequest','visitId',payload.visitId)
+          if(request.status!='Ready' || query('Invoice').condition('visitId',request.visitId).list().any { it.status!='Cancelled' })fail('Open the existing bill for this visit.')
+          request.status='No charge';request.update();target=request.visitId
+          break
+        }
         case 'visit.start': {
-          def appt = get('Appointment','appointmentId',payload.appointmentId)
-          if (role == 'DOCTOR' && appt.doctorUserId != ec.user.userId) fail('Only the assigned doctor can start this consultation.')
-          def existing = query('Visit').condition('appointmentId',appt.appointmentId).one()
-          if (existing) { target = existing.visitId; break }
-          if (!(appt.status in ['Booked','Checked in'])) fail('This appointment cannot start a consultation.')
-          if (appt.startsAt.toLocalDateTime().toLocalDate() != java.time.LocalDate.now()) fail('Start the consultation on the appointment date.')
-          target=id(); create('Visit',[visitId:target,patientId:appt.patientId,appointmentId:appt.appointmentId,doctorUserId:appt.doctorUserId,status:'In progress',revision:1,startedAt:now])
-          appt.status='In consultation'; appt.update()
+          def entry=payload.queueEntryId ? get('QueueEntry','queueEntryId',payload.queueEntryId) : null
+          def appt=payload.appointmentId ? get('Appointment','appointmentId',payload.appointmentId) : entry?.appointmentId ? get('Appointment','appointmentId',entry.appointmentId) : null
+          if(!entry && !appt)fail('Choose a called patient or appointment.')
+          if(entry && (entry.queueDate!=today || entry.status!='Called'))fail('Call this patient before starting the visit.')
+          if(entry && appt && (entry.patientId!=appt.patientId || entry.appointmentId!=appt.appointmentId))fail('Choose the appointment linked to this queue token.')
+          def existing=entry ? query('Visit').condition('queueEntryId',entry.queueEntryId).one() : null
+          if(!existing && appt)existing=query('Visit').condition('appointmentId',appt.appointmentId).one()
+          String doctorId=appt?.doctorUserId ?: (role in ['DOCTOR','OWNER'] ? ec.user.userId : payload.doctorUserId)
+          def doctor=get('Membership','userId',doctorId)
+          if(doctor.active!='Y' || !(doctor.role in ['DOCTOR','OWNER']))fail('Select an active clinician.')
+          if(role=='DOCTOR' && doctorId!=ec.user.userId)fail('Only the assigned doctor can start this consultation.')
+          if(existing){
+            if(existing.organizationPartyId!=org)fail('Visit not found in your clinic.')
+            if(entry && !existing.queueEntryId && existing.status=='In progress'){existing.queueEntryId=entry.queueEntryId;existing.revision=((existing.revision ?: 1) as int)+1;existing.update()}
+            target=existing.visitId;break
+          }
+          if(appt && (!(appt.status in ['Booked','Checked in']) || appt.startsAt.toLocalDateTime().toLocalDate()!=java.time.LocalDate.now()))fail('Start a booked consultation on its appointment date.')
+          def patient=get('Patient','patientId',entry?.patientId ?: appt.patientId)
+          target=id();create('Visit',[visitId:target,patientId:patient.patientId,appointmentId:appt?.appointmentId,queueEntryId:entry?.queueEntryId,doctorUserId:doctorId,status:'In progress',revision:1,startedAt:now,healthSnapshotJson:patient.healthHistoryJson])
+          if(appt){appt.status='In consultation';appt.update()}
           break
         }
         case 'visit.save': {
@@ -560,14 +613,16 @@
           int revision=(visit.revision ?: 1) as int
           if (payload.revision?.toString() != revision.toString()) fail('This consultation changed. Your entries are kept here. Copy any unsaved notes, then refresh and reopen the latest consultation before saving.')
           def fields = [revision:revision+1]
+          fields.putAll(ec.service.sync().name('idea.ClinicalWorkflowServices.validate#VisitDetails').parameters([visitId:visit.visitId,payload:payload]).call().details ?: [:])
           ['complaints','history','allergies','vitals','diagnosis','prescription','plan'].each { fields[it]=text(it,10000) }
           fields.followUp = payload.followUp ? date(payload.followUp) : null
           if (payload.complete == true) {
             if (!fields.complaints || !fields.diagnosis) fail('Add the complaints and diagnosis before completing the visit.')
             fields.status='Completed'; fields.completedAt=now
-            def appt = get('Appointment','appointmentId',visit.appointmentId); appt.status='Completed'; appt.update()
+            if(visit.appointmentId){def appt=get('Appointment','appointmentId',visit.appointmentId);appt.status='Completed';appt.update()}
           }
           visit.setAll(fields).update(); target=visit.visitId
+          if(payload.complete==true)ec.service.sync().name('idea.ClinicalWorkflowServices.finish#Visit').parameters([visitId:visit.visitId,prepareBill:payload.prepareBill]).call()
           break
         }
         case 'visit.amend': {
@@ -645,6 +700,8 @@
           def patient = get('Patient','patientId',payload.patientId)
           def visitId=payload.containsKey('visitId') ? payload.visitId : (existing?.patientId == patient.patientId ? existing?.visitId : null)
           if (visitId) { def v = get('Visit','visitId',visitId); if (v.patientId != patient.patientId) fail('The selected visit belongs to another patient.') }
+          def previousVisitId=existing?.visitId
+          def source=visitId ? ec.service.sync().name('idea.ClinicalWorkflowServices.get#BillSource').parameters([visitId:visitId,patientId:patient.patientId,invoiceId:existing?.invoiceId]).call().source : [:]
           def oldLines=editing ? query('InvoiceLine').condition('invoiceId',existing.invoiceId).list() : []
           def snapshots=oldLines.collectEntries { [(it.invoiceLineId):it] }
           def selectedCharges=[]
@@ -657,8 +714,9 @@
             validated=selectedCharges.collect { charge ->
               [chargeId:charge.chargeId,serviceId:charge.serviceId,catalogueType:charge.catalogueType,description:charge.description,unit:charge.unit,catalogueUnitPrice:charge.catalogueUnitPrice,unitPrice:charge.unitPrice,quantity:charge.quantity,amount:charge.amount]
             }
-            if (payload.lines) validated.addAll(validateLines(payload.lines,snapshots))
-          } else { validated=validateLines(payload.lines,snapshots) }
+            if (payload.lines) validated.addAll(validateLines(payload.lines,snapshots,source.rows ?: []))
+          } else { validated=validateLines(payload.lines,snapshots,source.rows ?: []) }
+          if(clinic.pharmacyEnabled=='N' && validated.any { it.catalogueType=='medicine' })fail('Medicine charges are disabled for external prescriptions.')
           if (validated.size() > 30) fail('A bill can contain at most 30 items in total.')
           def total = sum(validated)
           if (total <= 0 || total > 99999999) fail('Bill total must be greater than zero and at most 99,999,999.')
@@ -677,7 +735,7 @@
           def payments=paymentRows(payload)
           if (payload.useAdvance != null && !(payload.useAdvance instanceof Boolean)) fail('Choose whether to apply the available advance.')
           def advance=checkout && payload.useAdvance == true ? available(patient.patientId).max(BigDecimal.ZERO).min(total) : BigDecimal.ZERO
-          def invoiceFields=[patientId:patient.patientId,visitId:visitId ?: null,status:checkout ? 'Issued' : 'Draft',total:total,draftVersion:editing ? version+1 : 1,createdAt:existing?.createdAt ?: now,dueDate:payload.dueDate ? date(payload.dueDate) : null,draftPaymentsJson:checkout ? null : groovy.json.JsonOutput.toJson(payments),draftUseAdvance:!checkout && payload.useAdvance == true ? 'Y' : 'N']
+          def invoiceFields=[prescriptionJson:source.prescriptionJson,patientId:patient.patientId,visitId:visitId ?: null,status:checkout ? 'Issued' : 'Draft',total:total,draftVersion:editing ? version+1 : 1,createdAt:existing?.createdAt ?: now,dueDate:payload.dueDate ? date(payload.dueDate) : null,draftPaymentsJson:checkout ? null : groovy.json.JsonOutput.toJson(payments),draftUseAdvance:!checkout && payload.useAdvance == true ? 'Y' : 'N']
           if (checkout) {
             int number=clinic.nextInvoice as int; clinic.nextInvoice=number+1; clinic.update()
             invoiceFields.invoiceNumber='INV-'+number.toString().padLeft(5,'0'); invoiceFields.issuedAt=now
@@ -704,6 +762,8 @@
           } else invoice=create('Invoice',invoiceFields+[invoiceId:target])
           validated.each { create('InvoiceLine',it+[invoiceLineId:id(),invoiceId:target]) }
           selectedCharges.each { it.status='Invoiced'; it.invoiceId=target; it.update() }
+          if(previousVisitId && previousVisitId!=visitId){def oldRequest=query('VisitBillRequest').condition('visitId',previousVisitId).one();if(oldRequest && oldRequest.organizationPartyId==org && oldRequest.invoiceId==target){oldRequest.status='Ready';oldRequest.invoiceId=null;oldRequest.update()}}
+          if(visitId){def request=query('VisitBillRequest').condition('visitId',visitId).one();if(request){if(request.organizationPartyId!=org)fail('Billing request not found.');request.status=checkout?'Billed':'Draft';request.invoiceId=target;request.update()}}
           if (checkout) issueMedicineStock(invoice)
           if (advance > 0) allocate(invoice,advance)
           if (checkout) recordPayments(patient.patientId,invoice,payments)
@@ -718,6 +778,7 @@
           def payments=paymentRows([payments:planned])
           def advance=invoice.draftUseAdvance == 'Y' ? available(invoice.patientId).max(BigDecimal.ZERO).min(invoice.total) : BigDecimal.ZERO
           invoice.invoiceNumber='INV-'+number.toString().padLeft(5,'0'); invoice.status='Issued'; invoice.issuedAt=now; invoice.draftPaymentsJson=null; invoice.draftUseAdvance=null; invoice.update(); target=invoice.invoiceId
+          if(invoice.visitId){def request=query('VisitBillRequest').condition('visitId',invoice.visitId).one();if(request){if(request.organizationPartyId!=org)fail('Billing request not found.');request.status='Billed';request.update()}}
           issueMedicineStock(invoice)
           if (advance > 0) allocate(invoice,advance)
           recordPayments(invoice.patientId,invoice,payments)
@@ -733,6 +794,7 @@
           query('ChargeItem').condition('invoiceId',invoice.invoiceId).condition('patientId',invoice.patientId).list().each { charge ->
             if (charge.status == 'Invoiced') { charge.status='Billable'; charge.invoiceId=null; charge.update() }
           }
+          if(invoice.visitId){def request=query('VisitBillRequest').condition('visitId',invoice.visitId).one();if(request && request.organizationPartyId==org && request.invoiceId==invoice.invoiceId){request.status='Ready';request.invoiceId=null;request.update()}}
           invoice.status='Cancelled'; invoice.cancelReason=text('reason',1000,true); invoice.update(); target=invoice.invoiceId
           break
         }
@@ -801,6 +863,7 @@
           if (clinicType && !(clinicType in ['Clinic','Private Hospital','TeleMedicine','Private Labs','Other'])) fail('Choose a clinic type from the list.')
           if (pincode && !(pincode ==~ /[1-9][0-9]{5}/)) fail('Enter a 6-digit pincode.')
           if (gstNumber && !(gstNumber ==~ /[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]/)) fail('Enter a valid 15-character GST number.')
+          if(payload.containsKey('pharmacyEnabled')){if(!(payload.pharmacyEnabled in ['Y','N']))fail('Choose Yes or No for the in-house pharmacy.');clinic.pharmacyEnabled=payload.pharmacyEnabled}
           clinic.setAll([name:text('name',200,true),phone:text('phone',30),address:text('address',2000),description:text('description',2000),clinicType:clinicType,pincode:pincode,gstNumber:gstNumber]).update(); target=org
           break
         }

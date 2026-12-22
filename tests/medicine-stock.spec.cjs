@@ -144,6 +144,7 @@ const lines=(serviceId,quantity)=>[{serviceId,quantity}];
 const checkout=(serviceId,quantity,extra={})=>clinic.api.action("invoice.checkout",{patientId,lines:lines(serviceId,quantity),...extra});
 test.beforeAll(async()=>{
   clinic=await tenant("a");
+  ok(await clinic.api.action("clinic.save",{name:"QA pharmacy clinic",pharmacyEnabled:"Y"}));
   stockDoctor=(await clinic.api.state()).user.userId;
   ok(await clinic.api.action("schedule.save",{doctorUserId:stockDoctor,weekday:new Date(shifted(2)+"T12:00:00+05:30").getUTCDay()||7,opensAt:"09:00",closesAt:"17:00",slotMinutes:15}));
   patientId=ok(await clinic.api.action("patient.save",{name:"QA stock patient",phone:"0000000000",birthDate:"1990-01-01",sex:"Unknown"})).id;

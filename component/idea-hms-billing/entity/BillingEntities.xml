@@ -64,6 +64,7 @@
   <entity entity-name="Invoice" package="idea.hms">
     <field name="invoiceId" type="id" is-pk="true"/>
     <field name="draftVersion" type="number-integer" default="1"/>
+    <field name="prescriptionJson" type="text-long"/>
     <field name="nextAppointmentJson" type="text-long"/>
     <field name="nextAppointmentId" type="id"/>
     <field name="draftPaymentsJson" type="text-long"/>
@@ -84,6 +85,8 @@
   </entity>
   <entity entity-name="InvoiceLine" package="idea.hms">
     <field name="invoiceLineId" type="id" is-pk="true"/>
+    <field name="sourceRowId" type="id"/>
+    <field name="sourceRowKind" type="text-short"/>
     <field name="chargeId" type="id"/>
     <field name="organizationPartyId" type="id"/>
     <field name="invoiceId" type="id"/>

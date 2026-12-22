@@ -8,6 +8,7 @@
     <field name="clinicType" type="text-short"/>
     <field name="pincode" type="text-short"/>
     <field name="gstNumber" type="text-short"/>
+    <field name="pharmacyEnabled" type="text-indicator" default="'Y'"/>
     <field name="ownerUserId" type="id"/>
     <field name="nextPatient" type="number-integer" default="1"/>
     <field name="nextInvoice" type="number-integer" default="1"/>

@@ -145,6 +145,8 @@ test("saved services supply fixed invoice prices, remain clinic scoped and prese
   page.on("pageerror", (error) => errors.push(error.message));
   const a = await tenant("a"),
     b = await tenant("b");
+  ok(await a.api.action("clinic.save",{name:"QA catalogue clinic",pharmacyEnabled:"Y"}));
+  ok(await b.api.action("clinic.save",{name:"QA other pharmacy",pharmacyEnabled:"Y"}));
   expect((await a.api.state()).services).toEqual([]);
   const patient = ok(
     await a.api.action("patient.save", {
