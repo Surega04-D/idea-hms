@@ -1965,6 +1965,13 @@ function addLine(prefill = null) {
   const options = [...(state.services || []), ...(state.medicines || [])]
     .filter((service) => service.active === "Y" && (clinical.pharmacy() || service.catalogueType !== "medicine"))
     .sort((a, b) => a.name.localeCompare(b.name));
+  // "Other item" swaps the list for a name box in the same place.
+  const showCustom = (row) => {
+    const custom = $("[name=serviceId]", row).value === "custom";
+    $("[name=serviceId]", row).hidden = custom;
+    $("[name=description]", row).hidden = !custom;
+    return custom;
+  };
   const catalogueOptions = (kind) =>
     options
       .filter((item) => (item.catalogueType || "service") === kind)
@@ -1975,7 +1982,7 @@ function addLine(prefill = null) {
       .join("");
   $("#bill-lines").insertAdjacentHTML(
     "beforeend",
-    `<div class="bill-line item"><select name="serviceId" aria-label="Treatment / medicine" required><option value="">Choose item</option><optgroup label="Treatments">${catalogueOptions("service")}</optgroup><optgroup label="Medicines">${catalogueOptions("medicine")}</optgroup><option value="custom">Other item…</option></select><input name="quantity" type="number" min="0.01" step="0.01" max="10000" value="1" required aria-label="Quantity"><input name="unitPrice" type="number" min="0" step="0.01" max="99999999" placeholder="Rate" required aria-label="Unit price"><button class="btn small ghost" type="button" data-action="line-remove" aria-label="Remove item">${icon("close", 14)}</button><div class="bill-custom" hidden><input name="description" placeholder="Item name, e.g. Consultation" required maxlength="200" aria-label="Item description"><input name="unit" value="item" required maxlength="30" aria-label="Unit"></div></div>`,
+    `<div class="bill-line item"><select name="serviceId" aria-label="Treatment / medicine" required><option value="">Choose item</option><optgroup label="Treatments">${catalogueOptions("service")}</optgroup><optgroup label="Medicines">${catalogueOptions("medicine")}</optgroup><option value="custom">Other item…</option></select><input name="description" placeholder="Type item name, e.g. Consultation" required maxlength="200" aria-label="Item description" hidden><input name="unit" value="item" aria-label="Unit" hidden><input name="quantity" type="number" min="0.01" step="0.01" max="10000" value="1" required aria-label="Quantity"><input name="unitPrice" type="number" min="0" step="0.01" max="99999999" placeholder="Rate" required aria-label="Unit price"><button class="btn small ghost" type="button" data-action="line-remove" aria-label="Remove item">${icon("close", 14)}</button></div>`,
   );
   $$(".bill-line.item input").forEach(
     (input) => (input.oninput = updateDraftTotal),
@@ -1989,6 +1996,29 @@ function addLine(prefill = null) {
     const service = options.find(
       (item) => item.serviceId === event.target.value,
     );
+    // One line per treatment: choosing it again raises the first line's quantity.
+    // A line with its own changed rate stays separate, and so does a medicine,
+    // because each medicine line can carry its own directions.
+    const first = service && service.catalogueType !== "medicine" && $$(".bill-line.item").find(
+      (other) =>
+        other !== row &&
+        $("[name=serviceId]", other).value === service.serviceId &&
+        Number($("[name=unitPrice]", other).value) === Number(service.unitPrice),
+    );
+    if (first) {
+      const quantity = $("[name=quantity]", first);
+      quantity.value = Number(
+        (Number(quantity.value) + Number($("[name=quantity]", row).value)).toFixed(2),
+      );
+      quantity.dispatchEvent(new Event("input", { bubbles: true }));
+      row.remove();
+      const index = $$(".bill-line.item").indexOf(first);
+      updateDraftTotal();
+      syncMedicine(formerSource);
+      $$(".bill-line.item [name=quantity]")[index]?.focus();
+      notify(`${service.name} is already on this bill. Its quantity is now ${quantity.value}.`);
+      return;
+    }
     const description = $("[name=description]", row),
       price = $("[name=unitPrice]", row);
     description.readOnly = Boolean(service);
@@ -2000,12 +2030,14 @@ function addLine(prefill = null) {
       service?.unit || (service ? "procedure" : "item");
     description.value = service?.name || "";
     price.value = service?.unitPrice==null ? "" : Number(service.unitPrice);
-    $(".bill-custom", row).hidden = event.target.value !== "custom";
+    const custom = showCustom(row);
     price.title = service
       ? "Change the rate for this bill. The saved treatment or medicine price stays unchanged."
       : "";
     updateDraftTotal();
-    syncMedicine(formerSource, $$(".bill-line.item").indexOf(row));
+    const index = $$(".bill-line.item").indexOf(row);
+    syncMedicine(formerSource, index);
+    if (custom) $$(".bill-line.item [name=description]")[index]?.focus();
   });
   if (prefill) {
     if(prefill.sourceRowId){row.dataset.sourceRowId=prefill.sourceRowId;row.dataset.sourceRowKind=prefill.sourceRowKind;}
@@ -2019,7 +2051,7 @@ function addLine(prefill = null) {
         new Option(`${prefill.description} · unavailable`, prefill.serviceId),
       );
     selector.value = prefill.serviceId || (prefill.custom || prefill.description ? "custom" : "");
-    $(".bill-custom", row).hidden = selector.value !== "custom";
+    showCustom(row);
     for (const key of ["description", "quantity", "unit", "unitPrice"])
       $(`[name="${key}"]`, row).value = prefill[key] ?? "";
     for (const key of ["description", "unit"])
