@@ -1,6 +1,7 @@
 const { test, expect, request } = require("@playwright/test");
 const { execFileSync } = require("node:child_process");
 const crypto = require("node:crypto");
+const fs = require("node:fs");
 const { submitSignIn } = require("./support/sign-in.cjs");
 const { postWithRateLimit } = require("./support/auth-rate.cjs");
 const baseURL = process.env.IDEA_TEST_URL || "http://localhost:4180";
@@ -508,7 +509,7 @@ test("one full-page bill save issues the invoice and payment; Billing has only I
   expect(errors).toEqual([]);
 });
 
-test("bills and receipts print the clinic first, with a remembered A4 template", async ({ page }) => {
+test("bills and receipts print the clinic first, with a choice of A4 template", async ({ page }) => {
   test.setTimeout(120000);
   const clinic = await tenant("print"),
     act = async (name, payload) => ok(await clinic.api.action(name, payload));
@@ -546,9 +547,9 @@ test("bills and receipts print the clinic first, with a remembered A4 template",
   expect(await page.title()).toMatch(/ · QA Print Clinic$/);
   await page.evaluate(() => window.dispatchEvent(new Event("afterprint")));
   expect(await page.title()).toBe(before);
+  // A choice made on one bill does not change the clinic default.
   await page.reload();
-  await expect(choice).toHaveValue("letterhead");
-  await choice.selectOption("classic");
+  await expect(choice).toHaveValue("classic");
   await page.goto(`${baseURL}/#/billing/invoices/${long.id}`);
   await expect(sheet).toContainText("QA care 30");
   expect(await pdf("long-classic")).toBe(2);
@@ -626,4 +627,105 @@ test("choosing the same treatment again raises its quantity instead of adding a 
   const lines = (await clinic.api.state()).lines.map((l) => [Number(l.quantity), Number(l.unitPrice)]);
   expect(lines).toHaveLength(5);
   expect(lines).toEqual(expect.arrayContaining([[2, 12000], [1, 15000], [1, 10], [1, 500]]));
+});
+
+test("the owner's bill print design applies to every bill, for every member", async ({ page, browser }) => {
+  test.setTimeout(120000);
+  const clinic = await tenant("design"),
+    act = async (name, payload) => ok(await clinic.api.action(name, payload));
+  const design = { template: "centred", color: "#7a1f3d", footer: "Get well soon.\nOpen 9 to 6" };
+  const png = `data:image/png;base64,${fs.readFileSync("tests/fixtures/clinical-valid.png").toString("base64")}`;
+  // Only owners may change it, and only with values that print.
+  await act("staff.create", { username: `${prefix}-desk`, displayName: "QA desk", role: "RECEPTION", password });
+  const desk = await client(`${prefix}-desk`);
+  denied(await desk.action("clinic.print.save", design));
+  for (const bad of [
+    { template: "poster" },
+    { color: "red" },
+    { color: "#ffff99" },
+    { footer: "x".repeat(301) },
+    { logo: "https://example.com/logo.png" },
+    { logo: "data:image/svg+xml;base64,PHN2Zy8+" },
+    { logo: `data:image/png;base64,${Buffer.from("not an image").toString("base64")}` },
+    { logo: png.replace("image/png", "image/jpeg") },
+    { logo: `data:image/png;base64,${"A".repeat(80000)}` },
+  ])
+    denied(await clinic.api.action("clinic.print.save", { ...design, ...bad }));
+  expect((await clinic.api.state()).clinic.billTemplate ?? null).toBeNull();
+
+  const p = await act("patient.save", { name: "QA design patient", phone: "9876543213", birthDate: "1990-01-01", sex: "Male" });
+  const bill = await act("invoice.checkout", { patientId: p.id, lines: [{ description: "QA design care", quantity: 1, unitPrice: 500 }], paymentAmount: 500, paymentMethod: "Cash" });
+  await page.goto("/");
+  await page.getByLabel("Username", { exact: true }).fill(clinic.email);
+  await page.getByLabel("Password", { exact: true }).fill(password);
+  await submitSignIn(page);
+  await expect(page.getByRole("heading", { name: "Overview", exact: true })).toBeVisible();
+  await page.goto("/#/settings");
+  const card = page.locator("section.card", { has: page.getByRole("heading", { name: "Bill print design", exact: true }) });
+  await card.getByRole("button", { name: "Edit", exact: true }).click();
+  const drawer = page.getByRole("dialog"),
+    preview = drawer.locator(".bill-preview");
+  // A file that is not an image is refused before anything is saved.
+  await drawer.locator("#bill-logo-file").setInputFiles({ name: "logo.png", mimeType: "image/png", buffer: Buffer.from("not an image") });
+  await expect(drawer.getByRole("alert")).toContainText("could not be read");
+  await drawer.locator("#bill-logo-file").setInputFiles("tests/fixtures/clinical-large.png");
+  await expect(preview.locator(".bill-logo")).toBeVisible();
+  await drawer.getByLabel("Default A4 template", { exact: true }).selectOption("centred");
+  await drawer.getByLabel("Colour", { exact: true }).fill(design.color);
+  await drawer.getByLabel("Message at the end of the bill · optional", { exact: true }).fill(design.footer);
+  await expect(preview).toHaveAttribute("data-template", "centred");
+  await expect(preview).toContainText("Get well soon.");
+  await expect(preview.locator(".bill-clinic h2")).toHaveCSS("color", "rgb(122, 31, 61)");
+  await page.screenshot({ path: "output/qa/design-form.png", animations: "disabled" });
+  // On a phone the logo sits above the clinic name instead of squeezing it.
+  await page.setViewportSize({ width: 360, height: 760 });
+  expect(await drawer.locator(".drawer-body").evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  const logoBox = await preview.locator(".bill-logo").boundingBox(),
+    nameBox = await preview.locator(".bill-clinic h2").boundingBox();
+  expect(nameBox.y).toBeGreaterThanOrEqual(logoBox.y + logoBox.height);
+  await preview.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: "output/qa/design-phone.png", animations: "disabled" });
+  await page.setViewportSize({ width: 1280, height: 860 });
+  await drawer.getByRole("button", { name: "Save print design", exact: true }).click();
+  await expect(drawer).toHaveCount(0);
+  await expect(card.locator(".bill-logo")).toBeVisible();
+  await page.screenshot({ path: "output/qa/design-card.png", animations: "disabled" });
+  let saved = (await clinic.api.state()).clinic;
+  expect(saved).toMatchObject({ billTemplate: "centred", billColor: design.color, billFooter: design.footer });
+  expect(saved.billLogo.length).toBeLessThanOrEqual(80000);
+  // Other edits leave the design alone, and a design saved without a logo field keeps the logo.
+  await act("clinic.save", { name: "QA design clinic renamed" });
+  await act("clinic.print.save", design);
+  expect((await clinic.api.state()).clinic.billLogo).toBe(saved.billLogo);
+
+  const context = await browser.newContext();
+  try {
+    const view = await context.newPage();
+    await view.goto("/");
+    await view.getByLabel("Username", { exact: true }).fill(`${prefix}-desk`);
+    await view.getByLabel("Password", { exact: true }).fill(password);
+    await submitSignIn(view);
+    await expect(view.getByRole("heading", { name: "Overview", exact: true })).toBeVisible();
+    await view.goto(`/#/billing/invoices/${bill.id}`);
+    const sheet = view.locator(".bill-preview");
+    await expect(view.getByLabel("A4 print template", { exact: true })).toHaveValue("centred");
+    await expect(sheet.locator(".bill-logo")).toBeVisible();
+    await expect(sheet.locator(".bill-message")).toHaveText(design.footer);
+    await expect(sheet.locator(".bill-clinic h2")).toHaveCSS("color", "rgb(122, 31, 61)");
+    for (const template of ["classic", "centred", "compact", "letterhead"]) {
+      await view.getByLabel("A4 print template", { exact: true }).selectOption(template);
+      const file = await view.pdf({ path: `output/qa/design-${template}.pdf`, preferCSSPageSize: true, printBackground: true });
+      expect((file.toString("latin1").match(/\/Type\s*\/Page\b/g) || []).length).toBe(1);
+    }
+    await expect(sheet.locator(".bill-logo")).toBeHidden();
+    await view.goto("/#/settings");
+    await expect(view.getByRole("heading", { name: "Bill print design", exact: true })).toHaveCount(0);
+  } finally {
+    await context.close();
+  }
+  await card.getByRole("button", { name: "Edit", exact: true }).click();
+  await drawer.getByRole("button", { name: "Remove logo", exact: true }).click();
+  await drawer.getByRole("button", { name: "Save print design", exact: true }).click();
+  await expect(card).toContainText("No logo added");
+  expect((await clinic.api.state()).clinic.billLogo ?? null).toBeNull();
 });

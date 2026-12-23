@@ -8,6 +8,11 @@
     <field name="clinicType" type="text-short"/>
     <field name="pincode" type="text-short"/>
     <field name="gstNumber" type="text-short"/>
+    <field name="billTemplate" type="text-short"/>
+    <field name="billColor" type="text-short"/>
+    <field name="billFooter" type="text-long"/>
+    <!-- A small data URI, capped by clinic.print.save because it travels with the workspace state. -->
+    <field name="billLogo" type="text-very-long"/>
     <field name="pharmacyEnabled" type="text-indicator" default="'Y'"/>
     <field name="ownerUserId" type="id"/>
     <field name="nextPatient" type="number-integer" default="1"/>

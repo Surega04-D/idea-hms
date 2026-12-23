@@ -141,19 +141,103 @@ const field = (
   `<label class="${full ? "full" : ""}">${esc(label)}<input name="${name}" type="${type}" value="${esc(value)}" ${extra}></label>`;
 const clinicAddress = () =>
   [state.clinic.address, state.clinic.pincode].filter(Boolean).join(" - ");
-// Bills and receipts share one A4 sheet. The template is remembered in this browser.
+// Bills and receipts share one A4 sheet, styled in Clinic settings.
 const billTemplates = [
   ["classic", "Classic"],
   ["centred", "Centred"],
   ["compact", "Compact"],
   ["letterhead", "Own letterhead paper"],
 ];
-let billTemplate = localStorage.getItem("idea.billTemplate");
-if (!billTemplates.some(([value]) => value === billTemplate)) billTemplate = "classic";
+// A template picked on a bill is for this visit to the page; the clinic default returns on reload.
+let billTemplate = "";
+const clinicTemplate = () => state.clinic.billTemplate || "classic";
+const billPage = (title, side, body, c, template) =>
+  `<section class="bill-preview" data-template="${esc(template)}" data-title="${esc(`${title} · ${c.name}`)}"><div class="print-head"><div class="bill-clinic"><div class="bill-clinic-details">${c.billLogo ? `<img class="bill-logo" src="${esc(c.billLogo)}" alt="">` : ""}<div><h2>${esc(c.name)}</h2><p class="small muted">${[clinicAddress(), c.phone].filter(Boolean).map(esc).join("<br>")}</p></div></div>${c.gstNumber ? `<p class="small muted">GSTIN: ${esc(c.gstNumber)}</p>` : ""}</div><div class="bill-side">${side}</div></div>${body}<p class="small muted mt bill-message">${esc(c.billFooter || `Thank you for choosing ${c.name}.`)}</p><footer class="bill-footer">Idea HMS by Ideastone Technologies</footer></section>`;
 const billSheet = (title, side, body) => {
-  const c = state.clinic;
-  return `<div class="bill-template no-print mb">${select("A4 print template", "billTemplate", billTemplates, billTemplate)}</div><section class="bill-preview" data-template="${esc(billTemplate)}" data-title="${esc(`${title} · ${c.name}`)}"><div class="print-head"><div class="bill-clinic"><div class="bill-clinic-details"><h2>${esc(c.name)}</h2><p class="small muted">${[clinicAddress(), c.phone].filter(Boolean).map(esc).join("<br>")}</p></div>${c.gstNumber ? `<p class="small muted">GSTIN: ${esc(c.gstNumber)}</p>` : ""}</div><div class="bill-side">${side}</div></div>${body}<footer class="bill-footer">Idea HMS by Ideastone Technologies</footer></section>`;
+  const template = billTemplate || clinicTemplate();
+  return `<div class="bill-template no-print mb">${select("A4 print template", "billTemplate", billTemplates, template)}</div>${billPage(title, side, body, state.clinic, template)}`;
 };
+// Shrink a logo to print size so it stays small enough to load with every bill.
+async function readLogo(file) {
+  if (!/^image\/(png|jpeg|webp)$/.test(file.type) || file.size > 10485760)
+    throw new Error("Choose a PNG, JPEG or WebP logo up to 10 MB.");
+  const data = await new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(new Error("The logo could not be read."));
+    reader.readAsDataURL(file);
+  });
+  const image = new Image();
+  image.src = data;
+  await image.decode().catch(() => {
+    throw new Error("The logo could not be read. Export it again as PNG or JPEG.");
+  });
+  const canvas = document.createElement("canvas"),
+    paint = canvas.getContext("2d");
+  for (let fit = Math.min(1, 600 / image.naturalWidth, 300 / image.naturalHeight); ; fit *= 0.8) {
+    canvas.width = Math.max(1, Math.round(image.naturalWidth * fit));
+    canvas.height = Math.max(1, Math.round(image.naturalHeight * fit));
+    paint.drawImage(image, 0, 0, canvas.width, canvas.height);
+    const png = canvas.toDataURL("image/png");
+    if (png.length <= 80000) return png;
+    // Photos compress better as JPEG, which has no transparency.
+    paint.globalCompositeOperation = "destination-over";
+    paint.fillStyle = "white";
+    paint.fillRect(0, 0, canvas.width, canvas.height);
+    const jpeg = canvas.toDataURL("image/jpeg", 0.85);
+    if (jpeg.length <= 80000) return jpeg;
+  }
+}
+function billDesignForm() {
+  const c = state.clinic;
+  let logo = c.billLogo || "";
+  drawer(
+    "Bill print design",
+    "Used on every bill and receipt, on every computer in the clinic.",
+    `<div class="form-stack"><div class="bill-logo-field"><label>Clinic logo · optional<input id="bill-logo-file" type="file" accept="image/png,image/jpeg,image/webp"></label>${button("Remove logo", "bill-logo-remove", "", "small ghost")}</div><div class="form-grid">${select("Default A4 template", "design", billTemplates, clinicTemplate())}${field("Colour", "color", c.billColor || "#306b91", "color")}</div>${area("Message at the end of the bill · optional", "footer", c.billFooter || "", `maxlength="300" rows="2" placeholder="Thank you for choosing ${esc(c.name)}."`)}<div class="section-label">Preview</div><div id="bill-design-preview"></div></div>`,
+    "Save print design",
+    async (data, key) => {
+      await mutate("clinic.print.save", { template: data.design, color: data.color, footer: data.footer, logo }, key);
+      billTemplate = "";
+      closeDrawer();
+      notify("Bill print design saved.");
+    },
+    true,
+  );
+  const form = $("#drawer-form"),
+    preview = $("#bill-design-preview"),
+    file = $("#bill-logo-file");
+  const show = () => {
+    const data = Object.fromEntries(new FormData(form));
+    preview.innerHTML = billPage("Sample", `<h2>INV-00001</h2><p class="small muted mt">${esc(day(new Date().toISOString()))}</p>`, `<div class="eyebrow mb">BILL TO</div><strong>Sample patient</strong><table class="mt"><thead><tr><th>Item</th><th class="right">Amount</th></tr></thead><tbody><tr><td>Consultation</td><td class="right">${money(500)}</td></tr></tbody></table><div class="print-total"><span>Total</span><strong>${money(500)}</strong></div>`, { ...c, billLogo: logo, billFooter: data.footer.trim() }, data.design);
+    preview.style.setProperty("--bill-color", data.color);
+    $('[data-action="bill-logo-remove"]', form).hidden = !logo;
+  };
+  form.addEventListener("input", (event) => {
+    if (event.target !== file) show();
+  });
+  file.addEventListener("change", async () => {
+    if (!file.files[0]) return;
+    const save = $("button[type=submit]", form);
+    save.disabled = true;
+    try {
+      logo = await readLogo(file.files[0]);
+      $("#form-error").innerHTML = "";
+      if (form.isConnected) show();
+    } catch (error) {
+      file.value = "";
+      if (form.isConnected) $("#form-error").innerHTML = `<div class="form-error" role="alert">${esc(error.message)}</div>`;
+    } finally {
+      save.disabled = false;
+    }
+  });
+  $('[data-action="bill-logo-remove"]', form).addEventListener("click", () => {
+    logo = "";
+    file.value = "";
+    show();
+  });
+  show();
+}
 const area = (label, name, value = "", extra = "", full = true) =>
   `<label class="${full ? "full" : ""}">${esc(label)}<textarea name="${name}" ${extra}>${esc(value)}</textarea></label>`;
 const select = (label, name, options, value = "", extra = "", full = false) =>
@@ -338,6 +422,7 @@ async function refresh({ preserveBill = false } = {}) {
   const recordsQuery = route()[0] === "queue" && route()[1] === "records" && queueRecordsDate ? `?queueRecordDate=${encodeURIComponent(queueRecordsDate)}` : "";
   state = await api("state" + recordsQuery);
   stateLoadedAt = performance.now();
+  document.documentElement.style.setProperty("--bill-color", state.clinic?.billColor || "");
   if (!canManage("billing")) billDraft = null;
   if (preserveBill && form?.isConnected && billDraft && canManage("billing")) {
     updateDraftTotal();
@@ -365,6 +450,7 @@ const authViews = createAuthViews({
   field,
   escape: esc,
   onSignedIn: async () => {
+    billTemplate = "";
     billDraft = null;
     billSaving = false;
     await refresh();
@@ -1122,7 +1208,7 @@ function serviceForm(id = "", kind = "service") {
 function settingsPage() {
   if (!owner()) return go("overview");
   layout(
-    `${heading("Clinic settings", "A little setup keeps the rest of your day simple.")}<div class="settings-grid"><section class="card"><div class="card-head"><h2>Clinic details</h2>${button("Edit", "clinic-edit", "", "small ghost", "edit")}</div><div class="card-body"><h2>${esc(state.clinic.name)}</h2><p class="muted small mt">${esc(state.clinic.phone || "Add your clinic phone number")}</p><p class="muted small mt">${esc(clinicAddress() || "Add an address to appear on bills")}</p>${state.clinic.clinicType ? `<p class="muted small mt">${esc(state.clinic.clinicType)}</p>` : ""}${state.clinic.gstNumber ? `<p class="muted small mt">GSTIN: ${esc(state.clinic.gstNumber)}</p>` : ""}${state.clinic.description ? `<p class="muted small mt">${esc(state.clinic.description)}</p>` : ""}<p class="muted small mt">In-house pharmacy: ${clinical.pharmacy()?"Yes":"No · prescription only"}</p><div class="info-box mt">Currency: INR (₹). Times follow Asia/Kolkata on the server. Manage treatment and medicine prices in Treatments and Medicines.</div></div></section><section class="card"><div class="card-head"><h2>Your team</h2>${button("Add staff", "staff-new", "", "small primary", "plus")}</div><div class="card-body"><p class="muted small mb">The owner always has full access. Choose module permissions for each staff member.</p>${state.members.map((m) => `<div class="quick-action">${avatar(m.displayName, "tiny")}<div><strong>${esc(m.displayName)}</strong><small>${esc(roleLabel(m.role))}</small></div><span class="spacer"></span>${m.role !== "OWNER" ? `<div class="team-actions">${button("Edit access", "staff-access", m.userId, "small", "shield")}${button("Disable", "staff-disable", m.userId, "small ghost")}</div>` : `<span class="pill green">Full access</span>`}</div>`).join("")}</div></section><section class="card"><div class="card-head"><h2>Doctor availability</h2>${button("Add hours", "schedule-new", "", "small primary", "plus")}</div><div class="card-body">${
+    `${heading("Clinic settings", "A little setup keeps the rest of your day simple.")}<div class="settings-grid"><section class="card"><div class="card-head"><h2>Clinic details</h2>${button("Edit", "clinic-edit", "", "small ghost", "edit")}</div><div class="card-body"><h2>${esc(state.clinic.name)}</h2><p class="muted small mt">${esc(state.clinic.phone || "Add your clinic phone number")}</p><p class="muted small mt">${esc(clinicAddress() || "Add an address to appear on bills")}</p>${state.clinic.clinicType ? `<p class="muted small mt">${esc(state.clinic.clinicType)}</p>` : ""}${state.clinic.gstNumber ? `<p class="muted small mt">GSTIN: ${esc(state.clinic.gstNumber)}</p>` : ""}${state.clinic.description ? `<p class="muted small mt">${esc(state.clinic.description)}</p>` : ""}<p class="muted small mt">In-house pharmacy: ${clinical.pharmacy()?"Yes":"No · prescription only"}</p><div class="info-box mt">Currency: INR (₹). Times follow Asia/Kolkata on the server. Manage treatment and medicine prices in Treatments and Medicines.</div></div></section><section class="card"><div class="card-head"><h2>Bill print design</h2>${button("Edit", "bill-design", "", "small ghost", "edit")}</div><div class="card-body">${state.clinic.billLogo ? `<img class="bill-logo mb" src="${esc(state.clinic.billLogo)}" alt="Clinic logo">` : `<p class="muted small">No logo added</p>`}<p class="muted small mt">Template: ${esc(billTemplates.find(([value]) => value === clinicTemplate())?.[1])}</p><p class="muted small mt">Colour: <span class="bill-swatch"></span></p><p class="muted small mt bill-message">Message: ${esc(state.clinic.billFooter || `Thank you for choosing ${state.clinic.name}.`)}</p></div></section><section class="card"><div class="card-head"><h2>Your team</h2>${button("Add staff", "staff-new", "", "small primary", "plus")}</div><div class="card-body"><p class="muted small mb">The owner always has full access. Choose module permissions for each staff member.</p>${state.members.map((m) => `<div class="quick-action">${avatar(m.displayName, "tiny")}<div><strong>${esc(m.displayName)}</strong><small>${esc(roleLabel(m.role))}</small></div><span class="spacer"></span>${m.role !== "OWNER" ? `<div class="team-actions">${button("Edit access", "staff-access", m.userId, "small", "shield")}${button("Disable", "staff-disable", m.userId, "small ghost")}</div>` : `<span class="pill green">Full access</span>`}</div>`).join("")}</div></section><section class="card"><div class="card-head"><h2>Doctor availability</h2>${button("Add hours", "schedule-new", "", "small primary", "plus")}</div><div class="card-body">${
       state.schedules.length
         ? state.schedules
             .sort((a, b) => a.weekday - b.weekday)
@@ -2102,7 +2188,7 @@ function invoiceView(id, fullPage = false) {
   const planNote = planned.length
     ? `<section class="card draft-payment-plan no-print mb"><div class="card-body"><h3>Payments to record when issued</h3>${planned.map((row) => `<div class="between mt"><span>${esc(row.method)}${row.reference ? ` · ${esc(row.reference)}` : ""}</span><strong>${money(row.amount)}</strong></div>`).join("")}<p class="muted small mt">This is a saved draft. No payment has been recorded yet. Issue bill to finish.</p></div></section>`
     : "";
-  const body = `${planNote}${billSheet(inv.invoiceNumber || "Draft bill", `<h2>${esc(inv.invoiceNumber || "DRAFT")}</h2><p class="small muted mt">${esc(day(inv.issuedAt || inv.createdAt))}</p><div class="mt">${pill(invoiceStatus(inv))}</div>`, `<div class="between mb"><div><div class="eyebrow mb">BILL TO</div><strong>${esc(p.name)}</strong><p class="small muted gap-top-5">${esc(p.mrn)} · ${esc(p.phone)}</p></div>${inv.dueDate ? `<div class="small muted">Due: ${day(inv.dueDate)}</div>` : ""}</div><div class="table-wrap bill-items-print"><table><thead><tr><th>Item</th><th class="right">Qty</th><th>Unit</th><th class="right">Rate</th><th class="right">Amount</th></tr></thead><tbody>${lines.map((l) => `<tr><td>${esc(l.description)}${(l.batches || []).map((batch) => `<div class="muted small">Batch ${esc(batch.batchNumber)} · Exp ${esc(day(batch.expiryDate))} · ${esc(Number(batch.quantity))} ${esc(l.unit)}</div>`).join("")}</td><td class="right">${esc(Number(l.quantity))}</td><td>${esc(l.unit || "item")}</td><td class="right">${money(l.unitPrice)}</td><td class="right">${money(l.amount)}</td></tr>`).join("")}</tbody></table></div><div class="print-total"><span>Total</span><strong>${money(inv.total)}</strong></div>${inv.status === "Issued" ? `<div class="ledger-balance between"><span>Paid: ${money(inv.paid)}</span><strong>Due: ${money(inv.due)}</strong></div>` : ""}${inv.status === "Cancelled" ? `<div class="info-box">Cancelled: ${esc(inv.cancelReason)}</div>` : ""}${clinical.prescription(inv.prescriptionJson)}${nextAppointmentSummary(inv)}<p class="small muted mt">Thank you for choosing ${esc(state.clinic.name)}.</p>`)}<div class="row mt no-print">${canManage("billing") && inv.status === "Draft" ? button("Edit draft", "invoice-edit", id, "", "edit") + button("Issue bill", "invoice-issue", id, "primary", "check") : ""}${canManage("billing") && inv.status === "Issued" && Number(inv.due) > 0 ? button("Collect payment", "payment", id, "primary", "billing") : ""}${canManage("billing") && inv.status === "Issued" && Number(inv.due) > 0 && Number(b.advance) > 0 ? button("Apply advance", "advance-apply", id, "", "rupee") : ""}${owner() && inv.status !== "Cancelled" ? button("Cancel bill", "invoice-cancel", id, "danger") : ""}</div>`;
+  const body = `${planNote}${billSheet(inv.invoiceNumber || "Draft bill", `<h2>${esc(inv.invoiceNumber || "DRAFT")}</h2><p class="small muted mt">${esc(day(inv.issuedAt || inv.createdAt))}</p><div class="mt">${pill(invoiceStatus(inv))}</div>`, `<div class="between mb"><div><div class="eyebrow mb">BILL TO</div><strong>${esc(p.name)}</strong><p class="small muted gap-top-5">${esc(p.mrn)} · ${esc(p.phone)}</p></div>${inv.dueDate ? `<div class="small muted">Due: ${day(inv.dueDate)}</div>` : ""}</div><div class="table-wrap bill-items-print"><table><thead><tr><th>Item</th><th class="right">Qty</th><th>Unit</th><th class="right">Rate</th><th class="right">Amount</th></tr></thead><tbody>${lines.map((l) => `<tr><td>${esc(l.description)}${(l.batches || []).map((batch) => `<div class="muted small">Batch ${esc(batch.batchNumber)} · Exp ${esc(day(batch.expiryDate))} · ${esc(Number(batch.quantity))} ${esc(l.unit)}</div>`).join("")}</td><td class="right">${esc(Number(l.quantity))}</td><td>${esc(l.unit || "item")}</td><td class="right">${money(l.unitPrice)}</td><td class="right">${money(l.amount)}</td></tr>`).join("")}</tbody></table></div><div class="print-total"><span>Total</span><strong>${money(inv.total)}</strong></div>${inv.status === "Issued" ? `<div class="ledger-balance between"><span>Paid: ${money(inv.paid)}</span><strong>Due: ${money(inv.due)}</strong></div>` : ""}${inv.status === "Cancelled" ? `<div class="info-box">Cancelled: ${esc(inv.cancelReason)}</div>` : ""}${clinical.prescription(inv.prescriptionJson)}${nextAppointmentSummary(inv)}`)}<div class="row mt no-print">${canManage("billing") && inv.status === "Draft" ? button("Edit draft", "invoice-edit", id, "", "edit") + button("Issue bill", "invoice-issue", id, "primary", "check") : ""}${canManage("billing") && inv.status === "Issued" && Number(inv.due) > 0 ? button("Collect payment", "payment", id, "primary", "billing") : ""}${canManage("billing") && inv.status === "Issued" && Number(inv.due) > 0 && Number(b.advance) > 0 ? button("Apply advance", "advance-apply", id, "", "rupee") : ""}${owner() && inv.status !== "Cancelled" ? button("Cancel bill", "invoice-cancel", id, "danger") : ""}</div>`;
   if (fullPage)
     return layout(
       `<div class="invoice-detail-page"><div class="breadcrumb no-print"><a href="#/billing/invoices">Invoices</a>${icon("chevron", 11)}<span>${esc(inv.invoiceNumber || "Draft bill")}</span></div>${heading(inv.invoiceNumber || "Draft bill", "Bill and patient account status.", `<a class="btn" href="#/billing/invoices">${icon("back", 16)} Back to invoices</a><a class="btn" href="#/billing/accounts/${inv.patientId}">Open account</a>` + button("Print bill", "print", "", "primary", "print"))}${body}<div class="row mt no-print"><a class="text-btn" href="#/billing/invoices">Back to invoices</a></div></div>`,
@@ -2675,6 +2761,9 @@ document.addEventListener("click", async (event) => {
         );
         break;
       }
+      case "bill-design":
+        billDesignForm();
+        break;
       case "clinic-edit":
         simpleAction(
           "Clinic details",
@@ -2881,7 +2970,6 @@ setInterval(updateQueueTimers, 1000);
 document.addEventListener("change", (event) => {
   if (event.target.name !== "billTemplate") return;
   billTemplate = event.target.value;
-  localStorage.setItem("idea.billTemplate", billTemplate);
   $$(".bill-preview").forEach((sheet) => (sheet.dataset.template = billTemplate));
 });
 // Browsers print the page title at the top and use it as the PDF file name.

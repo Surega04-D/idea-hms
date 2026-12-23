@@ -92,7 +92,7 @@ The owner can cancel a bill with a reason. Its number, items and total remain pr
 
 ## Printing and follow-up
 
-Open a bill or receipt and select Print. Choose an A4 print template above the bill: Classic, Centred, Compact for long bills, or Own letterhead paper, which leaves 45 mm free at the top and keeps the GSTIN. The choice is remembered in that browser. The clinic name leads the sheet and Idea HMS appears only in the footer. The print view includes clinic details and patient identity, without the navigation controls. Use the browser's Save as PDF to keep an electronic copy.
+Open a bill or receipt and select Print. Choose an A4 print template above the bill: Classic, Centred, Compact for long bills, or Own letterhead paper, which leaves 45 mm free at the top and keeps the GSTIN. The list starts at the clinic default, and a different choice lasts until the page is reloaded. The owner sets the default template, clinic logo, colour and closing message in Clinic settings, Bill print design; they apply on every computer. The logo is not printed on Own letterhead paper. The clinic name leads the sheet and Idea HMS appears only in the footer. The print view includes clinic details and patient identity, without the navigation controls. Use the browser's Save as PDF to keep an electronic copy.
 
 A bill can record a date-only follow-up, book an available time with Appointment Manage access, or link an existing appointment. Date-only notes appear in Appointments as Time not set. Editing a bill's appointment link does not cancel a real booking; manage that booking in Appointments. The bill shows the linked booking's current date, time, dentist and status, including for billing staff without access to the appointment list.
 

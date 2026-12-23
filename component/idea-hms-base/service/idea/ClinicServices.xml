@@ -121,7 +121,7 @@
         balances[p.patientId] = [billed:gross,paid:paid,received:received,due:gross-paid,advance:received-paid,billable:sum(charges.findAll { it.patientId == p.patientId && it.status == 'Billable' }),draft:invoices.findAll { it.patientId == p.patientId && it.status == 'Draft' }.sum { it.total ?: BigDecimal.ZERO } ?: BigDecimal.ZERO]
       }
       invoices.each { inv -> inv.paid = sum(allocations.findAll { it.invoiceId == inv.invoiceId }); inv.due = inv.status == 'Issued' ? inv.total-inv.paid : BigDecimal.ZERO }
-      result = [ok:true,mode:'clinic',speechEnabled:has('clinical.manage') && System.getenv('IDEA_SPEECH_URL') as boolean,user:[userId:ec.user.userId,name:access.displayName,role:access.role,permissions:access.permissions,isPlatformAdmin:access.isPlatformAdmin],clinic:clean(new LinkedHashMap(clinic),['name','phone','address','description','clinicType','pincode','gstNumber','pharmacyEnabled']),patients:patients,members:members,memberNames:memberNames,appointments:appointments,queue:queue,queueDate:queueDate.toString(),queueRecords:queueRecords,queueRecordDate:recordDay.toString(),queueSummary:queueSummary,serverNow:queueNow,followUps:followUps,visits:visits,billCareRecords:clinical ? careRecords.collect { clean(it,['invoiceId','patientId','doctorUserId','recordedByUserId','recordedAt','treatmentsJson','medicationsJson','healthSnapshotJson']) } : [],amendments:amendments,schedules:has('appointments.view') || access.role == 'OWNER' ? rows('DoctorSchedule') : [],services:services,medicines:medicines,medicineBatches:medicineBatches,charges:charges,invoices:invoices,lines:lines,receipts:receipts,refunds:refunds,balances:balances,
+      result = [ok:true,mode:'clinic',speechEnabled:has('clinical.manage') && System.getenv('IDEA_SPEECH_URL') as boolean,user:[userId:ec.user.userId,name:access.displayName,role:access.role,permissions:access.permissions,isPlatformAdmin:access.isPlatformAdmin],clinic:clean(new LinkedHashMap(clinic),['name','phone','address','description','clinicType','pincode','gstNumber','pharmacyEnabled','billTemplate','billColor','billFooter','billLogo']),patients:patients,members:members,memberNames:memberNames,appointments:appointments,queue:queue,queueDate:queueDate.toString(),queueRecords:queueRecords,queueRecordDate:recordDay.toString(),queueSummary:queueSummary,serverNow:queueNow,followUps:followUps,visits:visits,billCareRecords:clinical ? careRecords.collect { clean(it,['invoiceId','patientId','doctorUserId','recordedByUserId','recordedAt','treatmentsJson','medicationsJson','healthSnapshotJson']) } : [],amendments:amendments,schedules:has('appointments.view') || access.role == 'OWNER' ? rows('DoctorSchedule') : [],services:services,medicines:medicines,medicineBatches:medicineBatches,charges:charges,invoices:invoices,lines:lines,receipts:receipts,refunds:refunds,balances:balances,
         audit:access.role == 'OWNER' ? rows('AuditEvent').sort { a,b -> b.createdAt <=> a.createdAt }.take(100).collect { clean(it,['action','targetId','userId','createdAt']) } : []]
       result.putAll(ec.service.sync().name('idea.ClinicalWorkflowServices.get#Context').call().clinicalContext ?: [:])
       ec.entity.makeValue('idea.hms.AuditEvent').setAll([auditEventId:UUID.randomUUID().toString(),organizationPartyId:org,userId:ec.user.userId,action:clinical ? 'clinical.workspace.read' : 'workspace.read',createdAt:ec.user.nowTimestamp]).create()
@@ -158,7 +158,7 @@
         'invoice.create':'billing.manage','invoice.checkout':'billing.manage','invoice.update':'billing.manage','invoice.issue':'billing.manage','receipt.create':'billing.manage','advance.apply':'billing.manage'
       ]
       if (actionPermissions[action] && !member.permissions.contains(actionPermissions[action])) fail('You do not have permission for this module action.')
-      if (action in ['invoice.cancel','refund.create','schedule.save','schedule.remove','clinic.save','staff.create','staff.update','staff.disable']) allow(['OWNER'])
+      if (action in ['invoice.cancel','refund.create','schedule.save','schedule.remove','clinic.save','clinic.print.save','staff.create','staff.update','staff.disable']) allow(['OWNER'])
       if (action == 'queue.register' && !member.permissions.contains('patients.manage')) fail('Patient Manage access is required to register a new patient.')
       if (!requestKey || requestKey.length() > 80) fail('A valid request key is required.')
       // Never retain an additional digest of password material in the request ledger.
@@ -974,6 +974,39 @@
           if (gstNumber && !(gstNumber ==~ /[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]/)) fail('Enter a valid 15-character GST number.')
           if(payload.containsKey('pharmacyEnabled')){if(!(payload.pharmacyEnabled in ['Y','N']))fail('Choose Yes or No for the in-house pharmacy.');clinic.pharmacyEnabled=payload.pharmacyEnabled}
           clinic.setAll([name:text('name',200,true),phone:text('phone',30),address:text('address',2000),description:text('description',2000),clinicType:clinicType,pincode:pincode,gstNumber:gstNumber]).update(); target=org
+          break
+        }
+        case 'clinic.print.save': {
+          allow(['OWNER'])
+          String template=text('template',20,true), color=text('color',7).toLowerCase(), footer=text('footer',300)
+          if (!(template in ['classic','centred','compact','letterhead'])) fail('Choose a print template from the list.')
+          if (color) {
+            if (!(color ==~ /#[0-9a-f]{6}/)) fail('Choose a valid bill colour.')
+            // The clinic name must stay readable on white paper: at least 3:1 contrast.
+            def channel = { int at -> double v=Integer.parseInt(color.substring(at,at+2),16)/255d; v<=0.03928d ? v/12.92d : Math.pow((v+0.055d)/1.055d,2.4d) }
+            if (1.05d/(0.2126d*channel(1)+0.7152d*channel(3)+0.0722d*channel(5)+0.05d) < 3d) fail('This colour is too light to read on paper. Choose a darker one.')
+          }
+          if (payload.containsKey('logo')) {
+            String logo=(payload.logo ?: '').toString()
+            if (logo) {
+              if (logo.length() > 80000) fail('The logo is too large. Choose a simpler image.')
+              def match=logo =~ /\Adata:image\/(png|jpeg);base64,([A-Za-z0-9+\/]+={0,2})\z/
+              if (!match.matches()) fail('Use a PNG or JPEG logo.')
+              def decoded
+              try {
+                def stream=javax.imageio.ImageIO.createImageInputStream(new java.io.ByteArrayInputStream(java.util.Base64.decoder.decode(match.group(2))))
+                def readers=javax.imageio.ImageIO.getImageReadersByFormatName(match.group(1))
+                def reader=readers.next()
+                try {
+                  reader.setInput(stream)
+                  if (reader.getWidth(0) <= 1000 && reader.getHeight(0) <= 1000) decoded=reader.read(0)
+                } finally { reader.dispose(); stream.close() }
+              } catch (Exception ignored) { decoded=null }
+              if (!decoded) fail('The logo cannot be read. Export it again as PNG or JPEG.')
+            }
+            clinic.billLogo=logo ?: null
+          }
+          clinic.setAll([billTemplate:template,billColor:color ?: null,billFooter:footer ?: null]).update(); target=org
           break
         }
         case 'staff.create': {

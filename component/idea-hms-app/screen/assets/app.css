@@ -2277,18 +2277,30 @@ body:not(.auth-page) :is(.app-shell, .drawer) :is(strong, b) {
 .bill-template{max-width:260px}
 .bill-preview .print-head{display:flex;justify-content:space-between;align-items:flex-start;gap:24px}
 .bill-clinic{min-width:0;overflow-wrap:anywhere}
-.bill-clinic h2{font-size:22px;margin-bottom:6px}
+.bill-clinic h2{font-size:22px;margin-bottom:6px;color:var(--bill-color,inherit)}
+.bill-clinic-details{display:flex;align-items:flex-start;gap:16px}
+.bill-clinic-details>div{min-width:0}
+.bill-logo{display:block;max-width:190px;max-height:72px;object-fit:contain;flex-shrink:0}
+.bill-message{white-space:pre-line;overflow-wrap:anywhere}
+.bill-swatch{display:inline-block;width:34px;height:14px;border-radius:4px;vertical-align:-2px;background:var(--bill-color,var(--brand-strong))}
+.bill-logo-field{display:flex;align-items:flex-end;gap:10px;flex-wrap:wrap}
+.bill-logo-field [hidden]{display:none}
+input[type=color]{padding:4px;height:44px;cursor:pointer}
+.bill-preview .print-head{border-bottom-color:var(--bill-color,var(--line))}
+.bill-preview .print-total strong{color:var(--bill-color,inherit)}
 .bill-side{text-align:right;flex-shrink:0}
 .bill-footer{margin-top:28px;padding-top:10px;border-top:1px solid var(--line);text-align:center;font-size:10px;color:var(--muted)}
-.bill-preview[data-template=centred] .print-head{display:block;border-bottom:2px solid var(--brand-strong)}
+.bill-preview[data-template=centred] .print-head{display:block;border-bottom:2px solid var(--bill-color,var(--brand-strong))}
 .bill-preview[data-template=centred] .bill-clinic{text-align:center}
-.bill-preview[data-template=centred] .bill-clinic h2{font-size:26px;color:var(--brand-strong)}
+.bill-preview[data-template=centred] .bill-clinic-details{flex-direction:column;align-items:center;gap:10px}
+.bill-preview[data-template=centred] .bill-clinic h2{font-size:26px;color:var(--bill-color,var(--brand-strong))}
 .bill-preview[data-template=centred] .bill-side{display:flex;justify-content:space-between;align-items:center;gap:16px;margin-top:18px}
 .bill-preview[data-template=centred] .bill-side>*{margin:0}
 .bill-preview[data-template=compact]{font-size:12px}
 .bill-preview[data-template=compact] .print-head{padding-bottom:10px;margin-bottom:10px}
 .bill-preview[data-template=compact] .bill-clinic h2{font-size:17px;margin-bottom:2px}
 .bill-preview[data-template=compact] .bill-side h2{font-size:15px}
+.bill-preview[data-template=compact] .bill-logo{max-width:110px;max-height:44px}
 .bill-preview[data-template=compact] :is(.mt,.mb){margin-block:4px}
 .bill-preview[data-template=compact] :is(td,th){padding:3px 8px;font-size:11px;line-height:1.3}
 .bill-preview[data-template=compact] .ledger-balance{padding:6px 10px;margin:0}
@@ -2300,4 +2312,9 @@ body:not(.auth-page) :is(.app-shell, .drawer) :is(strong, b) {
   .bill-preview[data-template=letterhead]::before{visibility:hidden}
   .bill-footer{position:absolute;bottom:0;left:0;right:0;margin:0}
   .bill-items-print tr,.bill-preview .print-total{break-inside:avoid}
+}
+#bill-design-preview{min-width:0}
+@media screen and (max-width:600px){
+  .bill-clinic-details{flex-direction:column;gap:8px}
+  .bill-preview .print-head{flex-wrap:wrap}
 }
