@@ -8,11 +8,27 @@
     <field name="clinicType" type="text-short"/>
     <field name="pincode" type="text-short"/>
     <field name="gstNumber" type="text-short"/>
+    <field name="billTemplate" type="text-short"/>
+    <field name="billColor" type="text-short"/>
+    <field name="billFooter" type="text-long"/>
+    <!-- A small data URI, capped by clinic.print.save because it travels with the workspace state. -->
+    <field name="billLogo" type="text-very-long"/>
+    <field name="billPaper" type="text-short"/>
+    <!-- Versions only; the larger images live in ClinicLetterhead and load on demand. -->
+    <field name="letterheadHeader" type="id"/>
+    <field name="letterheadFooter" type="id"/>
     <field name="pharmacyEnabled" type="text-indicator" default="'Y'"/>
     <field name="ownerUserId" type="id"/>
     <field name="nextPatient" type="number-integer" default="1"/>
     <field name="nextInvoice" type="number-integer" default="1"/>
     <field name="nextReceipt" type="number-integer" default="1"/>
+  </entity>
+  <entity entity-name="ClinicLetterhead" package="idea.hms">
+    <field name="organizationPartyId" type="id" is-pk="true"/>
+    <field name="part" type="text-short" is-pk="true"/>
+    <field name="contentType" type="text-short"/>
+    <field name="dataBase64" type="text-very-long"/>
+    <relationship type="one" related="idea.hms.Clinic"/>
   </entity>
   <entity entity-name="Membership" package="idea.hms">
     <field name="organizationPartyId" type="id" is-pk="true"/>
@@ -20,7 +36,17 @@
     <field name="role" type="text-short"/>
     <field name="displayName" type="text-medium"/>
     <field name="permissionsJson" type="text-long"/>
+    <!-- Optional clinic-made role; role above stays DOCTOR or RECEPTION and drives every duty check. -->
+    <field name="clinicRoleId" type="id"/>
     <field name="active" type="text-indicator" default="'Y'"/>
+    <relationship type="one" related="idea.hms.Clinic"/>
+  </entity>
+  <entity entity-name="ClinicRole" package="idea.hms">
+    <field name="clinicRoleId" type="id" is-pk="true"/>
+    <field name="organizationPartyId" type="id"/>
+    <field name="name" type="text-medium"/>
+    <field name="baseRole" type="text-short"/>
+    <field name="permissionsJson" type="text-long"/>
     <relationship type="one" related="idea.hms.Clinic"/>
   </entity>
   <entity entity-name="AuditEvent" package="idea.hms">

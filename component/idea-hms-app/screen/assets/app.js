@@ -141,19 +141,177 @@ const field = (
   `<label class="${full ? "full" : ""}">${esc(label)}<input name="${name}" type="${type}" value="${esc(value)}" ${extra}></label>`;
 const clinicAddress = () =>
   [state.clinic.address, state.clinic.pincode].filter(Boolean).join(" - ");
-// Bills and receipts share one A4 sheet. The template is remembered in this browser.
-const billTemplates = [
-  ["classic", "Classic"],
-  ["centred", "Centred"],
-  ["compact", "Compact"],
-  ["letterhead", "Own letterhead paper"],
+// Bills and receipts share one sheet, styled in Clinic settings.
+const billPapers = [
+  ["a4", "A4"],
+  ["a5", "A5"],
+  ["80mm", "3 inch roll (80 mm)"],
+  ["58mm", "2 inch roll (58 mm)"],
 ];
-let billTemplate = localStorage.getItem("idea.billTemplate");
-if (!billTemplates.some(([value]) => value === billTemplate)) billTemplate = "classic";
-const billSheet = (title, side, body) => {
-  const c = state.clinic;
-  return `<div class="bill-template no-print mb">${select("A4 print template", "billTemplate", billTemplates, billTemplate)}</div><section class="bill-preview" data-template="${esc(billTemplate)}" data-title="${esc(`${title} · ${c.name}`)}"><div class="print-head"><div class="bill-clinic"><div class="bill-clinic-details"><h2>${esc(c.name)}</h2><p class="small muted">${[clinicAddress(), c.phone].filter(Boolean).map(esc).join("<br>")}</p></div>${c.gstNumber ? `<p class="small muted">GSTIN: ${esc(c.gstNumber)}</p>` : ""}</div><div class="bill-side">${side}</div></div>${body}<footer class="bill-footer">Idea HMS by Ideastone Technologies</footer></section>`;
+const billTemplates = (paper) =>
+  paper.endsWith("mm")
+    ? [
+        ["roll", "Standard"],
+        ["rolltext", "Text only, no logo"],
+      ]
+    : [
+        ["classic", "Classic"],
+        ["centred", "Centred"],
+        ["compact", "Compact"],
+        ["letterhead", "Own letterhead"],
+      ];
+const optionLabel = (options, value) => options.find(([key]) => key === value)?.[1] || "";
+// Each paper size has its own templates: fall back to the clinic's choice, then to the first.
+const billStyle = (paper, template) => {
+  const options = billTemplates(paper).map(([value]) => value);
+  return { paper, template: [template, state.clinic.billTemplate, options[0]].find((value) => options.includes(value)) };
 };
+const clinicStyle = () => billStyle(state.clinic.billPaper || "a4", state.clinic.billTemplate);
+// A choice made on a bill lasts until the page is reloaded; then the clinic default returns.
+let billChoice = null;
+const letterheadImage = (part, value) =>
+  value
+    ? `<img class="letterhead-image" src="${esc(value.startsWith("data:") ? value : `/letterhead?part=${part}&v=${encodeURIComponent(value)}`)}" alt="">`
+    : "";
+const billPage = (title, side, body, c, style) =>
+  `<section class="bill-preview" data-paper="${esc(style.paper)}" data-template="${esc(style.template)}" data-letterhead="${c.letterheadHeader ? "header" : ""} ${c.letterheadFooter ? "footer" : ""}" data-title="${esc(`${title} · ${c.name}`)}">${letterheadImage("header", c.letterheadHeader)}<div class="print-head"><div class="bill-clinic"><div class="bill-clinic-details">${c.billLogo ? `<img class="bill-logo" src="${esc(c.billLogo)}" alt="">` : ""}<div><h2>${esc(c.name)}</h2><p class="small muted">${[clinicAddress(), c.phone].filter(Boolean).map(esc).join("<br>")}</p></div></div>${c.gstNumber ? `<p class="small muted">GSTIN: ${esc(c.gstNumber)}</p>` : ""}</div><div class="bill-side">${side}</div></div>${body}<p class="small muted mt bill-message">${esc(c.billFooter || `Thank you for choosing ${c.name}.`)}</p><footer class="bill-footer">${letterheadImage("footer", c.letterheadFooter)}<span>Idea HMS by Ideastone Technologies</span></footer></section>`;
+const billPicker = (style) =>
+  `${select("Paper size", "billPaper", billPapers, style.paper)}${select("Print template", "billTemplate", billTemplates(style.paper), style.template)}`;
+const billSheet = (title, side, body) => {
+  const style = billChoice || clinicStyle();
+  return `<div class="bill-template no-print mb">${billPicker(style)}</div>${billPage(title, side, body, state.clinic, style)}`;
+};
+// The page size cannot follow an element, so set it for the sheet being printed.
+const paperRules = new CSSStyleSheet();
+document.adoptedStyleSheets = [...document.adoptedStyleSheets, paperRules];
+const printSheet = () => $(".drawer .bill-preview") || $(".bill-preview");
+function setPaper() {
+  const sheet = printSheet(),
+    paper = sheet?.dataset.paper;
+  let rule = "";
+  if (paper === "a5") rule = "@page{size:A5;margin:10mm}";
+  else if (paper?.endsWith("mm")) {
+    // A roll has no fixed length: make the page as long as the bill.
+    const box = getComputedStyle(sheet),
+      margin = paper === "80mm" ? 4 : 5,
+      height = sheet.clientHeight - parseFloat(box.paddingTop) - parseFloat(box.paddingBottom);
+    rule = `@page{size:${paper} ${Math.ceil((height * 25.4) / 96) + margin * 2 + 3}mm;margin:${margin}mm}`;
+  }
+  paperRules.replaceSync(rule);
+}
+// Shrink an image to print size so it stays small enough to save and load.
+async function readPrintImage(file, width, height, limit) {
+  if (!/^image\/(png|jpeg|webp)$/.test(file.type) || file.size > 10485760)
+    throw new Error("Choose a PNG, JPEG or WebP image up to 10 MB.");
+  const data = await new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(new Error("The image could not be read."));
+    reader.readAsDataURL(file);
+  });
+  const image = new Image();
+  image.src = data;
+  await image.decode().catch(() => {
+    throw new Error("The image could not be read. Export it again as PNG or JPEG.");
+  });
+  const canvas = document.createElement("canvas"),
+    paint = canvas.getContext("2d");
+  for (let fit = Math.min(1, width / image.naturalWidth, height / image.naturalHeight); ; fit *= 0.8) {
+    canvas.width = Math.max(1, Math.round(image.naturalWidth * fit));
+    canvas.height = Math.max(1, Math.round(image.naturalHeight * fit));
+    paint.drawImage(image, 0, 0, canvas.width, canvas.height);
+    const png = canvas.toDataURL("image/png");
+    if (png.length <= limit) return png;
+    // Photos compress better as JPEG, which has no transparency.
+    paint.globalCompositeOperation = "destination-over";
+    paint.fillStyle = "white";
+    paint.fillRect(0, 0, canvas.width, canvas.height);
+    const jpeg = canvas.toDataURL("image/jpeg", 0.85);
+    if (jpeg.length <= limit) return jpeg;
+  }
+}
+const billImages = [
+  { key: "logo", saved: "billLogo", label: "Clinic logo · optional", name: "logo", size: [600, 300, 80000] },
+  { key: "letterheadHeader", saved: "letterheadHeader", label: "Letterhead header image", name: "header", size: [1600, 520, 400000] },
+  { key: "letterheadFooter", saved: "letterheadFooter", label: "Letterhead footer image · optional", name: "footer", size: [1600, 300, 400000] },
+];
+function billDesignForm() {
+  const c = state.clinic,
+    saved = clinicStyle(),
+    changed = {};
+  // A colour box cannot be empty, so save its colour only when the owner has chosen one.
+  let colour = c.billColor || "";
+  drawer(
+    "Bill print design",
+    "Used on every bill and receipt, on every computer in the clinic.",
+    `<div class="form-stack"><div class="form-grid" id="bill-design-style">${select("Default paper size", "paper", billPapers, saved.paper)}${select("Default template", "design", billTemplates(saved.paper), saved.template)}</div>${billImages.map((image) => `<div class="bill-image-field" data-image="${image.key}"><label>${image.label}<input type="file" accept="image/png,image/jpeg,image/webp"></label>${button(`Remove ${image.name}`, "bill-image-remove", image.key, "small ghost")}</div>`).join("")}<p class="muted small" id="bill-letterhead-help">Upload pictures of your letterhead to print them on plain paper. If your paper already has it printed, leave these empty and the space stays blank.</p>${field("Colour", "color", c.billColor || "#306b91", "color")}${area("Message at the end of the bill · optional", "footer", c.billFooter || "", `maxlength="300" rows="2" placeholder="Thank you for choosing ${esc(c.name)}."`)}<div class="section-label">Preview</div><div id="bill-design-preview"></div></div>`,
+    "Save print design",
+    async (data, key) => {
+      await mutate("clinic.print.save", { paper: data.paper, template: data.design, color: colour, footer: data.footer, ...changed }, key);
+      billChoice = null;
+      closeDrawer();
+      notify("Bill print design saved.");
+    },
+    true,
+  );
+  const form = $("#drawer-form"),
+    preview = $("#bill-design-preview");
+  const show = () => {
+    const data = Object.fromEntries(new FormData(form)),
+      sample = { ...c, billFooter: data.footer.trim() },
+      roll = data.paper.endsWith("mm"),
+      own = data.design === "letterhead";
+    for (const image of billImages) {
+      if (image.key in changed) sample[image.saved] = changed[image.key];
+      const row = $(`[data-image="${image.key}"]`, form);
+      row.hidden = image.key === "logo" ? own || data.design === "rolltext" : !own;
+      $("button", row).hidden = !sample[image.saved];
+    }
+    $("#bill-letterhead-help").hidden = !own;
+    $("[name=color]", form).closest("label").hidden = roll;
+    preview.innerHTML = billPage("Sample", `<h2>INV-00001</h2><p class="small muted mt">${esc(day(new Date().toISOString()))}</p>`, `<div class="eyebrow mb">BILL TO</div><strong>Sample patient</strong><table class="mt"><thead><tr><th>Item</th><th class="right">Amount</th></tr></thead><tbody><tr><td>Consultation</td><td class="right">${money(500)}</td></tr></tbody></table><div class="print-total"><span>Total</span><strong>${money(500)}</strong></div>`, sample, { paper: data.paper, template: data.design });
+    preview.style.setProperty("--bill-color", colour);
+  };
+  form.addEventListener("input", (event) => {
+    if (event.target.type === "file") return;
+    if (event.target.name === "color") colour = event.target.value;
+    if (event.target.name === "paper") {
+      const design = $("[name=design]", form),
+        style = billStyle(event.target.value, design.value);
+      design.innerHTML = billTemplates(style.paper)
+        .map(([value, label]) => `<option value="${esc(value)}">${esc(label)}</option>`)
+        .join("");
+      design.value = style.template;
+    }
+    show();
+  });
+  for (const image of billImages) {
+    const row = $(`[data-image="${image.key}"]`, form),
+      file = $("input", row);
+    file.addEventListener("change", async () => {
+      if (!file.files[0]) return;
+      const save = $("button[type=submit]", form);
+      save.disabled = true;
+      try {
+        changed[image.key] = await readPrintImage(file.files[0], ...image.size);
+        if (!form.isConnected) return;
+        $("#form-error").innerHTML = "";
+        show();
+      } catch (error) {
+        file.value = "";
+        if (form.isConnected) $("#form-error").innerHTML = `<div class="form-error" role="alert">${esc(error.message)}</div>`;
+      } finally {
+        save.disabled = false;
+      }
+    });
+    $("button", row).addEventListener("click", () => {
+      changed[image.key] = "";
+      file.value = "";
+      show();
+    });
+  }
+  show();
+}
 const area = (label, name, value = "", extra = "", full = true) =>
   `<label class="${full ? "full" : ""}">${esc(label)}<textarea name="${name}" ${extra}>${esc(value)}</textarea></label>`;
 const select = (label, name, options, value = "", extra = "", full = false) =>
@@ -338,6 +496,7 @@ async function refresh({ preserveBill = false } = {}) {
   const recordsQuery = route()[0] === "queue" && route()[1] === "records" && queueRecordsDate ? `?queueRecordDate=${encodeURIComponent(queueRecordsDate)}` : "";
   state = await api("state" + recordsQuery);
   stateLoadedAt = performance.now();
+  document.documentElement.style.setProperty("--bill-color", state.clinic?.billColor || "");
   if (!canManage("billing")) billDraft = null;
   if (preserveBill && form?.isConnected && billDraft && canManage("billing")) {
     updateDraftTotal();
@@ -365,6 +524,7 @@ const authViews = createAuthViews({
   field,
   escape: esc,
   onSignedIn: async () => {
+    billChoice = null;
     billDraft = null;
     billSaving = false;
     await refresh();
@@ -451,7 +611,7 @@ function layout(body, active) {
       <div class="sidebar-bottom">${!platform && owner() ? `<div class="nav-heading">Administration</div><a href="#/settings" class="nav-link ${active === "settings" ? "active" : ""}" title="Clinic settings" aria-label="Clinic settings">${icon("settings")}<span class="nav-label">Clinic settings</span></a>` : ""}
       ${state.user.isPlatformAdmin ? button(platform ? "Internal workspace" : "SaaS admin", "workspace-switch", platform ? "clinic" : "platform", "small ghost platform-return", platform ? "clinic" : "overview") : ""}
       <div class="sidebar-footnote">A simpler day at your clinic.<br><span class="small">Idea HMS · v0.2.0</span></div>
-      <div class="user-menu"><button class="account-menu" data-action="change-password" aria-label="Change password" title="${esc(state.user.name)} · Change password">${avatar(state.user.name, "tiny")}<span class="account-copy"><strong>${esc(state.user.name)}</strong><small>${esc(roleLabel(state.user.role))}</small></span></button><button class="btn ghost icon" data-action="logout" aria-label="Sign out" title="Sign out">${icon("logout", 15)}</button></div></div>
+      <div class="user-menu"><button class="account-menu" data-action="change-password" aria-label="Change password" title="${esc(state.user.name)} · Change password">${avatar(state.user.name, "tiny")}<span class="account-copy"><strong>${esc(state.user.name)}</strong><small>${esc(state.user.roleName || roleLabel(state.user.role))}</small></span></button><button class="btn ghost icon" data-action="logout" aria-label="Sign out" title="Sign out">${icon("logout", 15)}</button></div></div>
     </aside>
     <main class="app-shell"><header class="topbar">
       <button class="btn navigation-menu mobile-menu plain-sidebar-control" data-action="sidebar-toggle" aria-label="Toggle navigation" aria-controls="clinic-sidebar">${icon("chevron", 20)}</button>
@@ -1119,35 +1279,73 @@ function serviceForm(id = "", kind = "service") {
     service ? { serviceId: id } : {},
   );
 }
+const facts = (rows) =>
+  `<dl class="facts">${rows.filter(([, value]) => value).map(([label, value]) => `<div><dt>${esc(label)}</dt><dd>${value}</dd></div>`).join("")}</dl>`;
+const permissionSummary = (grants) =>
+  accessModules
+    .filter(([key]) => grants.includes(`${key}.view`))
+    .map(([key, label]) => (key !== "overview" && !grants.includes(`${key}.manage`) ? `${label} (view)` : label))
+    .join(", ") || "No modules";
 function settingsPage() {
   if (!owner()) return go("overview");
-  layout(
-    `${heading("Clinic settings", "A little setup keeps the rest of your day simple.")}<div class="settings-grid"><section class="card"><div class="card-head"><h2>Clinic details</h2>${button("Edit", "clinic-edit", "", "small ghost", "edit")}</div><div class="card-body"><h2>${esc(state.clinic.name)}</h2><p class="muted small mt">${esc(state.clinic.phone || "Add your clinic phone number")}</p><p class="muted small mt">${esc(clinicAddress() || "Add an address to appear on bills")}</p>${state.clinic.clinicType ? `<p class="muted small mt">${esc(state.clinic.clinicType)}</p>` : ""}${state.clinic.gstNumber ? `<p class="muted small mt">GSTIN: ${esc(state.clinic.gstNumber)}</p>` : ""}${state.clinic.description ? `<p class="muted small mt">${esc(state.clinic.description)}</p>` : ""}<p class="muted small mt">In-house pharmacy: ${clinical.pharmacy()?"Yes":"No · prescription only"}</p><div class="info-box mt">Currency: INR (₹). Times follow Asia/Kolkata on the server. Manage treatment and medicine prices in Treatments and Medicines.</div></div></section><section class="card"><div class="card-head"><h2>Your team</h2>${button("Add staff", "staff-new", "", "small primary", "plus")}</div><div class="card-body"><p class="muted small mb">The owner always has full access. Choose module permissions for each staff member.</p>${state.members.map((m) => `<div class="quick-action">${avatar(m.displayName, "tiny")}<div><strong>${esc(m.displayName)}</strong><small>${esc(roleLabel(m.role))}</small></div><span class="spacer"></span>${m.role !== "OWNER" ? `<div class="team-actions">${button("Edit access", "staff-access", m.userId, "small", "shield")}${button("Disable", "staff-disable", m.userId, "small ghost")}</div>` : `<span class="pill green">Full access</span>`}</div>`).join("")}</div></section><section class="card"><div class="card-head"><h2>Doctor availability</h2>${button("Add hours", "schedule-new", "", "small primary", "plus")}</div><div class="card-body">${
-      state.schedules.length
-        ? state.schedules
-            .sort((a, b) => a.weekday - b.weekday)
-            .map(
-              (s) =>
-                `<div class="schedule-item"><div><strong>${esc(memberName(s.doctorUserId))}</strong><div class="muted small gap-top-5">${weekdays[s.weekday - 1]} · ${esc(s.opensAt)} – ${esc(s.closesAt)}</div></div><span class="spacer"></span><span class="pill">${s.slotMinutes} min</span>${button("Edit", "schedule-edit", `${s.doctorUserId}:${s.weekday}`, "small ghost", "edit")}${button("Remove", "schedule-remove", `${s.doctorUserId}:${s.weekday}`, "small ghost")}</div>`,
-            )
-            .join("")
-        : empty(
-            "Set your appointment hours",
-            "Add working hours for each doctor. Bookings will use these slots.",
-            button("Add availability", "schedule-new", "", "primary", "plus"),
-            "calendar",
+  const c = state.clinic,
+    style = clinicStyle();
+  const card = (title, action, body) =>
+    `<section class="card"><div class="card-head"><h2>${title}</h2>${action}</div><div class="card-body">${body}</div></section>`;
+  const details = card(
+    "Clinic details",
+    button("Edit", "clinic-edit", "", "small ghost", "edit"),
+    `${facts([
+      ["Name", esc(c.name)],
+      ["Phone", esc(c.phone || "Add your clinic phone number")],
+      ["Address", esc(clinicAddress() || "Add an address to appear on bills")],
+      ["Clinic type", esc(c.clinicType)],
+      ["GSTIN", esc(c.gstNumber)],
+      ["About", esc(c.description)],
+      ["In-house pharmacy", clinical.pharmacy() ? "Yes" : "No · prescription only"],
+    ])}<div class="info-box mt">Currency: INR (₹). Times follow Asia/Kolkata on the server. Manage treatment and medicine prices in Treatments and Medicines.</div>`,
+  );
+  const design = card(
+    "Bill print design",
+    button("Edit", "bill-design", "", "small ghost", "edit"),
+    facts([
+      ["Logo", c.billLogo ? `<img class="bill-logo" src="${esc(c.billLogo)}" alt="Clinic logo">` : "No logo added"],
+      ["Paper", esc(optionLabel(billPapers, style.paper))],
+      ["Template", esc(optionLabel(billTemplates(style.paper), style.template))],
+      ["Colour", c.billColor ? '<span class="bill-swatch"></span>' : "Standard"],
+      ["Message", `<span class="bill-message">${esc(c.billFooter || `Thank you for choosing ${c.name}.`)}</span>`],
+    ]),
+  );
+  const team = card(
+    "Your team",
+    button("Add staff", "staff-new", "", "small primary", "plus"),
+    `<p class="muted small mb">The owner always has full access. Choose a role for each staff member.</p>${state.members.map((m) => `<div class="quick-action">${avatar(m.displayName, "tiny")}<div><strong>${esc(m.displayName)}</strong><small>${esc(m.roleName || roleLabel(m.role))}</small></div><span class="spacer"></span>${m.role !== "OWNER" ? `<div class="team-actions">${button("Edit access", "staff-access", m.userId, "small", "shield")}${button("Disable", "staff-disable", m.userId, "small ghost")}</div>` : `<span class="pill green">Full access</span>`}</div>`).join("")}`,
+  );
+  const roles = card(
+    "Roles",
+    button("Create role", "role-new", "", "small primary", "plus"),
+    `<p class="muted small mb">Doctor and Reception / Cashier are built in. Create your own, such as Nurse or Accountant.</p>${state.roles.map((r) => `<div class="quick-action"><div><strong>${esc(r.name)}</strong><small>${esc(permissionSummary(r.permissions))}</small></div><span class="spacer"></span><div class="team-actions">${button("Edit", "role-edit", r.clinicRoleId, "small ghost", "edit")}${button("Remove", "role-remove", r.clinicRoleId, "small ghost")}</div></div>`).join("")}`,
+  );
+  const hours = card(
+    "Doctor availability",
+    button("Add hours", "schedule-new", "", "small primary", "plus"),
+    state.schedules.length
+      ? state.schedules
+          .sort((a, b) => a.weekday - b.weekday)
+          .map(
+            (s) =>
+              `<div class="schedule-item"><div><strong>${esc(memberName(s.doctorUserId))}</strong><div class="muted small gap-top-5">${weekdays[s.weekday - 1]} · ${esc(s.opensAt)} – ${esc(s.closesAt)}</div></div><span class="spacer"></span><span class="pill">${s.slotMinutes} min</span><div class="team-actions">${button("Edit", "schedule-edit", `${s.doctorUserId}:${s.weekday}`, "small ghost", "edit")}${button("Remove", "schedule-remove", `${s.doctorUserId}:${s.weekday}`, "small ghost")}</div></div>`,
           )
-    }</div></section><section class="card"><div class="card-head"><h2>Recent activity</h2>${icon("shield", 16)}</div><div class="card-body">${
-      state.audit.length
-        ? state.audit
-            .slice(0, 12)
-            .map(
-              (a) =>
-                `<div class="receipt-item"><div class="between"><span>${esc(a.action.replaceAll(".", " · "))}</span><span class="small muted">${esc(time(a.createdAt))}</span></div><p class="small muted gap-top-5">${esc(memberName(a.userId))} · ${esc(day(a.createdAt))}</p></div>`,
-            )
-            .join("")
-        : '<p class="muted small">Clinic activity will appear here.</p>'
-    }</div></section></div>`,
+          .join("")
+      : empty(
+          "Set your appointment hours",
+          "Add working hours for each doctor. Bookings will use these slots.",
+          button("Add availability", "schedule-new", "", "primary", "plus"),
+          "calendar",
+        ),
+  );
+  layout(
+    `${heading("Clinic settings", "A little setup keeps the rest of your day simple.")}<div class="settings-grid"><div>${details}${team}${roles}</div><div>${design}${hours}</div></div>`,
     "settings",
   );
 }
@@ -2102,7 +2300,7 @@ function invoiceView(id, fullPage = false) {
   const planNote = planned.length
     ? `<section class="card draft-payment-plan no-print mb"><div class="card-body"><h3>Payments to record when issued</h3>${planned.map((row) => `<div class="between mt"><span>${esc(row.method)}${row.reference ? ` · ${esc(row.reference)}` : ""}</span><strong>${money(row.amount)}</strong></div>`).join("")}<p class="muted small mt">This is a saved draft. No payment has been recorded yet. Issue bill to finish.</p></div></section>`
     : "";
-  const body = `${planNote}${billSheet(inv.invoiceNumber || "Draft bill", `<h2>${esc(inv.invoiceNumber || "DRAFT")}</h2><p class="small muted mt">${esc(day(inv.issuedAt || inv.createdAt))}</p><div class="mt">${pill(invoiceStatus(inv))}</div>`, `<div class="between mb"><div><div class="eyebrow mb">BILL TO</div><strong>${esc(p.name)}</strong><p class="small muted gap-top-5">${esc(p.mrn)} · ${esc(p.phone)}</p></div>${inv.dueDate ? `<div class="small muted">Due: ${day(inv.dueDate)}</div>` : ""}</div><div class="table-wrap bill-items-print"><table><thead><tr><th>Item</th><th class="right">Qty</th><th>Unit</th><th class="right">Rate</th><th class="right">Amount</th></tr></thead><tbody>${lines.map((l) => `<tr><td>${esc(l.description)}${(l.batches || []).map((batch) => `<div class="muted small">Batch ${esc(batch.batchNumber)} · Exp ${esc(day(batch.expiryDate))} · ${esc(Number(batch.quantity))} ${esc(l.unit)}</div>`).join("")}</td><td class="right">${esc(Number(l.quantity))}</td><td>${esc(l.unit || "item")}</td><td class="right">${money(l.unitPrice)}</td><td class="right">${money(l.amount)}</td></tr>`).join("")}</tbody></table></div><div class="print-total"><span>Total</span><strong>${money(inv.total)}</strong></div>${inv.status === "Issued" ? `<div class="ledger-balance between"><span>Paid: ${money(inv.paid)}</span><strong>Due: ${money(inv.due)}</strong></div>` : ""}${inv.status === "Cancelled" ? `<div class="info-box">Cancelled: ${esc(inv.cancelReason)}</div>` : ""}${clinical.prescription(inv.prescriptionJson)}${nextAppointmentSummary(inv)}<p class="small muted mt">Thank you for choosing ${esc(state.clinic.name)}.</p>`)}<div class="row mt no-print">${canManage("billing") && inv.status === "Draft" ? button("Edit draft", "invoice-edit", id, "", "edit") + button("Issue bill", "invoice-issue", id, "primary", "check") : ""}${canManage("billing") && inv.status === "Issued" && Number(inv.due) > 0 ? button("Collect payment", "payment", id, "primary", "billing") : ""}${canManage("billing") && inv.status === "Issued" && Number(inv.due) > 0 && Number(b.advance) > 0 ? button("Apply advance", "advance-apply", id, "", "rupee") : ""}${owner() && inv.status !== "Cancelled" ? button("Cancel bill", "invoice-cancel", id, "danger") : ""}</div>`;
+  const body = `${planNote}${billSheet(inv.invoiceNumber || "Draft bill", `<h2>${esc(inv.invoiceNumber || "DRAFT")}</h2><p class="small muted mt">${esc(day(inv.issuedAt || inv.createdAt))}</p><div class="mt">${pill(invoiceStatus(inv))}</div>`, `<div class="between mb"><div><div class="eyebrow mb">BILL TO</div><strong>${esc(p.name)}</strong><p class="small muted gap-top-5">${esc(p.mrn)} · ${esc(p.phone)}</p></div>${inv.dueDate ? `<div class="small muted">Due: ${day(inv.dueDate)}</div>` : ""}</div><div class="table-wrap bill-items-print"><table><thead><tr><th>Item</th><th class="right">Qty</th><th>Unit</th><th class="right">Rate</th><th class="right">Amount</th></tr></thead><tbody>${lines.map((l) => `<tr><td>${esc(l.description)}<div class="roll-only">${esc(Number(l.quantity))} ${esc(l.unit || "item")} × ${money(l.unitPrice)}</div>${(l.batches || []).map((batch) => `<div class="muted small">Batch ${esc(batch.batchNumber)} · Exp ${esc(day(batch.expiryDate))} · ${esc(Number(batch.quantity))} ${esc(l.unit)}</div>`).join("")}</td><td class="right">${esc(Number(l.quantity))}</td><td>${esc(l.unit || "item")}</td><td class="right">${money(l.unitPrice)}</td><td class="right">${money(l.amount)}</td></tr>`).join("")}</tbody></table></div><div class="print-total"><span>Total</span><strong>${money(inv.total)}</strong></div>${inv.status === "Issued" ? `<div class="ledger-balance between"><span>Paid: ${money(inv.paid)}</span><strong>Due: ${money(inv.due)}</strong></div>` : ""}${inv.status === "Cancelled" ? `<div class="info-box">Cancelled: ${esc(inv.cancelReason)}</div>` : ""}${clinical.prescription(inv.prescriptionJson)}${nextAppointmentSummary(inv)}`)}<div class="row mt no-print">${canManage("billing") && inv.status === "Draft" ? button("Edit draft", "invoice-edit", id, "", "edit") + button("Issue bill", "invoice-issue", id, "primary", "check") : ""}${canManage("billing") && inv.status === "Issued" && Number(inv.due) > 0 ? button("Collect payment", "payment", id, "primary", "billing") : ""}${canManage("billing") && inv.status === "Issued" && Number(inv.due) > 0 && Number(b.advance) > 0 ? button("Apply advance", "advance-apply", id, "", "rupee") : ""}${owner() && inv.status !== "Cancelled" ? button("Cancel bill", "invoice-cancel", id, "danger") : ""}</div>`;
   if (fullPage)
     return layout(
       `<div class="invoice-detail-page"><div class="breadcrumb no-print"><a href="#/billing/invoices">Invoices</a>${icon("chevron", 11)}<span>${esc(inv.invoiceNumber || "Draft bill")}</span></div>${heading(inv.invoiceNumber || "Draft bill", "Bill and patient account status.", `<a class="btn" href="#/billing/invoices">${icon("back", 16)} Back to invoices</a><a class="btn" href="#/billing/accounts/${inv.patientId}">Open account</a>` + button("Print bill", "print", "", "primary", "print"))}${body}<div class="row mt no-print"><a class="text-btn" href="#/billing/invoices">Back to invoices</a></div></div>`,
@@ -2191,6 +2389,8 @@ function setPermissionChecks(grants) {
     input.checked = grants.includes(input.value);
   });
 }
+const customRole = (id) => state.roles.find((r) => r.clinicRoleId === id);
+const checkedPermissions = () => $$('#drawer-form input[name="permissions"]:checked').map((input) => input.value);
 function staffForm(id = "") {
   const staff = state.members.find((m) => m.userId === id);
   if (!owner() || (id && (!staff || staff.role === "OWNER"))) return;
@@ -2205,28 +2405,52 @@ function staffForm(id = "") {
       [
         ["DOCTOR", "Doctor"],
         ["RECEPTION", "Reception / Cashier"],
+        ...state.roles.map((r) => [r.clinicRoleId, r.name]),
       ],
-      staff?.role || "DOCTOR",
+      staff?.clinicRoleId || staff?.role || "DOCTOR",
       'required id="staff-role"',
-    )}${staff ? "" : field("Initial password", "password", "", "password", 'required maxlength="200" autocomplete="new-password"')}${permissionsEditor(staff?.permissions || rolePermissions.DOCTOR)}<div class="info-box">The role identifies the person's clinic duties. Module permissions control access. Doctors can change only their own consultations; staff granted clinical management can enter notes for a doctor.</div></div>`,
+    )}${staff ? "" : field("Initial password", "password", "", "password", 'required maxlength="200" autocomplete="new-password"')}${permissionsEditor(staff?.permissions || rolePermissions.DOCTOR)}<div class="info-box">The role identifies the person's clinic duties. Module permissions control access; a role you created brings its own, which you change in Roles. Doctors can change only their own consultations; staff granted clinical management can enter notes for a doctor.</div></div>`,
     staff ? "Save access" : "Create staff account",
     async (data, key) => {
-      const permissions = $$(
-        '#drawer-form input[name="permissions"]:checked',
-      ).map((input) => input.value);
+      const custom = customRole(data.role),
+        access = custom ? { role: undefined, clinicRoleId: custom.clinicRoleId, permissions: undefined } : { permissions: checkedPermissions() };
       await mutate(
         staff ? "staff.update" : "staff.create",
-        { ...data, ...(staff ? { userId: id } : {}), permissions },
+        { ...data, ...(staff ? { userId: id } : {}), ...access },
         key,
       );
       closeDrawer();
       notify(staff ? "Staff access updated." : "Staff account created.");
     },
   );
-  if (!staff)
-    $("#staff-role").addEventListener("change", (event) =>
-      setPermissionChecks(rolePermissions[event.target.value]),
-    );
+  const picker = $("#staff-role"),
+    lock = () => ($("#drawer-form .module-access").disabled = Boolean(customRole(picker.value)));
+  let wasCustom = Boolean(customRole(picker.value));
+  picker.addEventListener("change", () => {
+    const custom = customRole(picker.value);
+    // Editing keeps a person's own permissions unless a created role is involved.
+    if (!staff || custom || wasCustom) setPermissionChecks(custom?.permissions || rolePermissions[picker.value]);
+    wasCustom = Boolean(custom);
+    lock();
+  });
+  lock();
+}
+function roleForm(id = "") {
+  const role = customRole(id);
+  if (!owner() || (id && !role)) return;
+  const used = role ? state.members.filter((m) => m.clinicRoleId === id).length : 0;
+  drawer(
+    role ? "Edit role" : "Create role",
+    used ? `Changes apply at once to ${used} staff ${used === 1 ? "member" : "members"} with this role.` : "Name the role and choose what it can view and manage.",
+    `<div class="form-stack">${field("Role name", "name", role?.name || "", "text", 'required maxlength="60" placeholder="For example, Nurse"')}${select("Type of role", "baseRole", [["RECEPTION", "Staff · does not take appointments"], ["DOCTOR", "Doctor · can be booked and treats patients"]], role?.baseRole || "RECEPTION", `required id="role-base" ${used ? "disabled" : ""}`)}${permissionsEditor(role?.permissions || rolePermissions.RECEPTION)}</div>`,
+    role ? "Save role" : "Create role",
+    async (data, key) => {
+      await mutate("role.save", { ...(role ? { clinicRoleId: id } : {}), name: data.name, baseRole: data.baseRole || role.baseRole, permissions: checkedPermissions() }, key);
+      closeDrawer();
+      notify(role ? "Role updated." : "Role created. Choose it when you add staff.");
+    },
+  );
+  if (!role) $("#role-base").addEventListener("change", (event) => setPermissionChecks(rolePermissions[event.target.value]));
 }
 function scheduleForm(key = "") {
   const [doctorId, weekday] = key.split(":");
@@ -2635,6 +2859,7 @@ document.addEventListener("click", async (event) => {
         render();
         break;
       case "print":
+        setPaper();
         window.print();
         break;
       case "medicine-stock":
@@ -2675,6 +2900,9 @@ document.addEventListener("click", async (event) => {
         );
         break;
       }
+      case "bill-design":
+        billDesignForm();
+        break;
       case "clinic-edit":
         simpleAction(
           "Clinic details",
@@ -2697,7 +2925,7 @@ document.addEventListener("click", async (event) => {
         setPermissionChecks([]);
         break;
       case "permissions-defaults":
-        setPermissionChecks(rolePermissions[$("#staff-role").value]);
+        setPermissionChecks(rolePermissions[$("#staff-role, #role-base").value]);
         break;
       case "staff-access":
         staffForm(id);
@@ -2713,6 +2941,15 @@ document.addEventListener("click", async (event) => {
           "Update password",
           "password.change",
         );
+        break;
+      case "role-new":
+        roleForm();
+        break;
+      case "role-edit":
+        roleForm(id);
+        break;
+      case "role-remove":
+        simpleAction("Remove role", `${customRole(id)?.name || "This role"} will no longer be offered for staff.`, '<div class="info-box">A role can be removed only when no active staff member has it.</div>', "Remove role", "role.remove", { clinicRoleId: id });
         break;
       case "staff-disable":
         simpleAction(
@@ -2879,18 +3116,23 @@ setInterval(() => {
 }, 10000);
 setInterval(updateQueueTimers, 1000);
 document.addEventListener("change", (event) => {
-  if (event.target.name !== "billTemplate") return;
-  billTemplate = event.target.value;
-  localStorage.setItem("idea.billTemplate", billTemplate);
-  $$(".bill-preview").forEach((sheet) => (sheet.dataset.template = billTemplate));
+  if (!["billPaper", "billTemplate"].includes(event.target.name)) return;
+  const picker = event.target.closest(".bill-template"),
+    changedField = event.target.name;
+  billChoice = billStyle($("[name=billPaper]", picker).value, $("[name=billTemplate]", picker).value);
+  picker.innerHTML = billPicker(billChoice);
+  $(`[name=${changedField}]`, picker).focus();
+  $$(".bill-preview").forEach((sheet) => Object.assign(sheet.dataset, billChoice));
 });
 // Browsers print the page title at the top and use it as the PDF file name.
 let screenTitle = "";
 window.addEventListener("beforeprint", () => {
-  const sheet = $(".drawer .bill-preview") || $(".bill-preview");
+  const sheet = printSheet();
+  setPaper();
   if (!sheet) return;
   screenTitle = document.title;
-  document.title = sheet.dataset.title;
+  // Prescriptions have no title of their own, so they keep the page title.
+  document.title = sheet.dataset.title || screenTitle;
 });
 window.addEventListener("afterprint", () => {
   if (screenTitle) document.title = screenTitle;

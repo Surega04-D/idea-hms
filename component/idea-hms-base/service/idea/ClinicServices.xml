@@ -21,9 +21,13 @@
       def memberships = has('patients.view') || access.role == 'OWNER' ? rows('Membership') : []
       // Historical attribution survives staff deactivation; only active members remain selectable.
       def memberNames = memberships.collectEntries { [(it.userId):it.displayName] }
+      def clinicRoles=rows('ClinicRole')
+      def roleName = { member -> clinicRoles.find { it.clinicRoleId == member.clinicRoleId }?.name }
+      def grants = { String role, String json -> ec.service.sync().name('idea.SecurityServices.resolve#Permissions').parameters([role:role,permissionsJson:json]).call().permissions }
       def members = memberships.findAll { it.active == 'Y' }.collect {
-        def presented=clean(it,['userId','displayName','role'])
-        if (access.role == 'OWNER') presented.permissions=ec.service.sync().name('idea.SecurityServices.resolve#Permissions').parameters([role:it.role,permissionsJson:it.permissionsJson]).call().permissions
+        def presented=clean(it,['userId','displayName','role','clinicRoleId'])
+        presented.roleName=roleName(it)
+        if (access.role == 'OWNER') presented.permissions=grants(it.role,it.permissionsJson)
         presented
       }
       def appointmentRecords = has('appointments.view') || billing ? rows('Appointment') : []
@@ -121,10 +125,22 @@
         balances[p.patientId] = [billed:gross,paid:paid,received:received,due:gross-paid,advance:received-paid,billable:sum(charges.findAll { it.patientId == p.patientId && it.status == 'Billable' }),draft:invoices.findAll { it.patientId == p.patientId && it.status == 'Draft' }.sum { it.total ?: BigDecimal.ZERO } ?: BigDecimal.ZERO]
       }
       invoices.each { inv -> inv.paid = sum(allocations.findAll { it.invoiceId == inv.invoiceId }); inv.due = inv.status == 'Issued' ? inv.total-inv.paid : BigDecimal.ZERO }
-      result = [ok:true,mode:'clinic',speechEnabled:has('clinical.manage') && System.getenv('IDEA_SPEECH_URL') as boolean,user:[userId:ec.user.userId,name:access.displayName,role:access.role,permissions:access.permissions,isPlatformAdmin:access.isPlatformAdmin],clinic:clean(new LinkedHashMap(clinic),['name','phone','address','description','clinicType','pincode','gstNumber','pharmacyEnabled']),patients:patients,members:members,memberNames:memberNames,appointments:appointments,queue:queue,queueDate:queueDate.toString(),queueRecords:queueRecords,queueRecordDate:recordDay.toString(),queueSummary:queueSummary,serverNow:queueNow,followUps:followUps,visits:visits,billCareRecords:clinical ? careRecords.collect { clean(it,['invoiceId','patientId','doctorUserId','recordedByUserId','recordedAt','treatmentsJson','medicationsJson','healthSnapshotJson']) } : [],amendments:amendments,schedules:has('appointments.view') || access.role == 'OWNER' ? rows('DoctorSchedule') : [],services:services,medicines:medicines,medicineBatches:medicineBatches,charges:charges,invoices:invoices,lines:lines,receipts:receipts,refunds:refunds,balances:balances,
-        audit:access.role == 'OWNER' ? rows('AuditEvent').sort { a,b -> b.createdAt <=> a.createdAt }.take(100).collect { clean(it,['action','targetId','userId','createdAt']) } : []]
+      result = [ok:true,mode:'clinic',speechEnabled:has('clinical.manage') && System.getenv('IDEA_SPEECH_URL') as boolean,user:[userId:ec.user.userId,name:access.displayName,role:access.role,roleName:roleName(access),permissions:access.permissions,isPlatformAdmin:access.isPlatformAdmin],clinic:clean(new LinkedHashMap(clinic),['name','phone','address','description','clinicType','pincode','gstNumber','pharmacyEnabled','billTemplate','billColor','billFooter','billLogo','billPaper','letterheadHeader','letterheadFooter']),patients:patients,members:members,memberNames:memberNames,appointments:appointments,queue:queue,queueDate:queueDate.toString(),queueRecords:queueRecords,queueRecordDate:recordDay.toString(),queueSummary:queueSummary,serverNow:queueNow,followUps:followUps,visits:visits,billCareRecords:clinical ? careRecords.collect { clean(it,['invoiceId','patientId','doctorUserId','recordedByUserId','recordedAt','treatmentsJson','medicationsJson','healthSnapshotJson']) } : [],amendments:amendments,schedules:has('appointments.view') || access.role == 'OWNER' ? rows('DoctorSchedule') : [],services:services,medicines:medicines,medicineBatches:medicineBatches,charges:charges,invoices:invoices,lines:lines,receipts:receipts,refunds:refunds,balances:balances,
+        roles:access.role == 'OWNER' ? clinicRoles.sort { it.name.toLowerCase() }.collect { [clinicRoleId:it.clinicRoleId,name:it.name,baseRole:it.baseRole,permissions:grants(it.baseRole,it.permissionsJson)] } : []]
       result.putAll(ec.service.sync().name('idea.ClinicalWorkflowServices.get#Context').call().clinicalContext ?: [:])
       ec.entity.makeValue('idea.hms.AuditEvent').setAll([auditEventId:UUID.randomUUID().toString(),organizationPartyId:org,userId:ec.user.userId,action:clinical ? 'clinical.workspace.read' : 'workspace.read',createdAt:ec.user.nowTimestamp]).create()
+    ]]></script></actions>
+  </service>
+  <service verb="get" noun="Letterhead" authenticate="anonymous-all" allow-remote="false">
+    <in-parameters><parameter name="part" required="true"/></in-parameters>
+    <out-parameters><parameter name="file" type="Map"/></out-parameters>
+    <actions><script><![CDATA[
+      // Any active member may print the clinic's own letterhead.
+      String org=ec.service.sync().name('idea.SecurityServices.get#Access').call().membership.organizationPartyId
+      if (!org || !(part in ['header','footer'])) throw new IllegalArgumentException('Letterhead not found.')
+      def row=ec.entity.find('idea.hms.ClinicLetterhead').condition('organizationPartyId',org).condition('part',part).disableAuthz().useCache(false).one()
+      if (!row || row.organizationPartyId != org || row.part != part) throw new IllegalArgumentException('Letterhead not found.')
+      file=[dataBase64:row.dataBase64,contentType:row.contentType]
     ]]></script></actions>
   </service>
   <service verb="execute" noun="Action" authenticate="anonymous-all" allow-remote="false">
@@ -158,7 +174,7 @@
         'invoice.create':'billing.manage','invoice.checkout':'billing.manage','invoice.update':'billing.manage','invoice.issue':'billing.manage','receipt.create':'billing.manage','advance.apply':'billing.manage'
       ]
       if (actionPermissions[action] && !member.permissions.contains(actionPermissions[action])) fail('You do not have permission for this module action.')
-      if (action in ['invoice.cancel','refund.create','schedule.save','schedule.remove','clinic.save','staff.create','staff.update','staff.disable']) allow(['OWNER'])
+      if (action in ['invoice.cancel','refund.create','schedule.save','schedule.remove','clinic.save','clinic.print.save','staff.create','staff.update','staff.disable','role.save','role.remove']) allow(['OWNER'])
       if (action == 'queue.register' && !member.permissions.contains('patients.manage')) fail('Patient Manage access is required to register a new patient.')
       if (!requestKey || requestKey.length() > 80) fail('A valid request key is required.')
       // Never retain an additional digest of password material in the request ledger.
@@ -315,6 +331,16 @@
         if (!(payload.permissions instanceof List) || payload.permissions.any { !(it instanceof String) || !(it in catalog) }) fail('Choose valid module permissions.')
         def selected=ec.service.sync().name('idea.SecurityServices.resolve#Permissions').parameters([role:staffRole,permissionsJson:groovy.json.JsonOutput.toJson(payload.permissions)]).call().permissions
         groovy.json.JsonOutput.toJson(selected)
+      }
+      // A clinic-made role fixes both duties and permissions; anything sent beside it is ignored.
+      def staffAccess = {
+        if (payload.clinicRoleId) {
+          def custom=get('ClinicRole','clinicRoleId',payload.clinicRoleId)
+          if (custom.clinicRoleId != payload.clinicRoleId) fail('Role not found in your clinic.')
+          return [role:custom.baseRole,clinicRoleId:custom.clinicRoleId,permissionsJson:custom.permissionsJson]
+        }
+        if (!(payload.role in ['DOCTOR','RECEPTION'])) fail('Choose Doctor or Reception/Cashier.')
+        [role:payload.role,clinicRoleId:null,permissionsJson:staffPermissions(payload.role)]
       }
       def validateLines = { inputLines, Map snapshots=[:], List sourceRows=[] ->
           if (!(inputLines instanceof List) || inputLines.size() < 1 || inputLines.size() > 30) fail('Add between 1 and 30 bill items.')
@@ -976,17 +1002,61 @@
           clinic.setAll([name:text('name',200,true),phone:text('phone',30),address:text('address',2000),description:text('description',2000),clinicType:clinicType,pincode:pincode,gstNumber:gstNumber]).update(); target=org
           break
         }
+        case 'clinic.print.save': {
+          allow(['OWNER'])
+          String paper=text('paper',10,true), template=text('template',20,true), color=text('color',7).toLowerCase(), footer=text('footer',300)
+          def templates=['a4':['classic','centred','compact','letterhead'],'a5':['classic','centred','compact','letterhead'],'80mm':['roll','rolltext'],'58mm':['roll','rolltext']]
+          if (!templates.containsKey(paper)) fail('Choose a paper size from the list.')
+          if (!(template in templates[paper])) fail('Choose a print template for this paper size.')
+          if (color) {
+            if (!(color ==~ /#[0-9a-f]{6}/)) fail('Choose a valid bill colour.')
+            // The clinic name must stay readable on white paper: at least 3:1 contrast.
+            def channel = { int at -> double v=Integer.parseInt(color.substring(at,at+2),16)/255d; v<=0.03928d ? v/12.92d : Math.pow((v+0.055d)/1.055d,2.4d) }
+            if (1.05d/(0.2126d*channel(1)+0.7152d*channel(3)+0.0722d*channel(5)+0.05d) < 3d) fail('This colour is too light to read on paper. Choose a darker one.')
+          }
+          // Returns null to clear the image, or its checked type and data.
+          def image = { String key, String label, int maxLength, int maxWidth, int maxHeight ->
+            String value=(payload[key] ?: '').toString()
+            if (!value) return null
+            if (value.length() > maxLength) fail('The '+label+' is too large. Choose a simpler image.')
+            def match=value =~ /\Adata:image\/(png|jpeg);base64,([A-Za-z0-9+\/]+={0,2})\z/
+            if (!match.matches()) fail('Use a PNG or JPEG '+label+'.')
+            def decoded
+            try {
+              def stream=javax.imageio.ImageIO.createImageInputStream(new java.io.ByteArrayInputStream(java.util.Base64.decoder.decode(match.group(2))))
+              def reader=javax.imageio.ImageIO.getImageReadersByFormatName(match.group(1)).next()
+              try {
+                reader.setInput(stream)
+                if (reader.getWidth(0) <= maxWidth && reader.getHeight(0) <= maxHeight) decoded=reader.read(0)
+              } finally { reader.dispose(); stream.close() }
+            } catch (Exception ignored) { decoded=null }
+            if (!decoded) fail('The '+label+' cannot be read. Export it again as PNG or JPEG.')
+            [value:value,contentType:'image/'+match.group(1),dataBase64:match.group(2)]
+          }
+          if (payload.containsKey('logo')) clinic.billLogo=image('logo','logo',80000,1000,1000)?.value
+          ['header':'letterheadHeader','footer':'letterheadFooter'].each { part, versionField ->
+            String key='letterhead'+part.capitalize()
+            if (!payload.containsKey(key)) return
+            def checked=image(key,'letterhead '+part,400000,2000,1000)
+            def stored=ec.entity.find('idea.hms.ClinicLetterhead').condition('organizationPartyId',org).condition('part',part).disableAuthz().useCache(false).one()
+            if (stored && (stored.organizationPartyId != org || stored.part != part)) fail('Letterhead unavailable.')
+            if (stored) stored.delete()
+            if (checked) create('ClinicLetterhead',[part:part,contentType:checked.contentType,dataBase64:checked.dataBase64])
+            clinic.set(versionField,checked ? UUID.randomUUID().toString() : null)
+          }
+          clinic.setAll([billPaper:paper,billTemplate:template,billColor:color ?: null,billFooter:footer ?: null]).update(); target=org
+          break
+        }
         case 'staff.create': {
           allow(['OWNER'])
           String username=text('username',60,true)
           if (!(username ==~ /[a-zA-Z0-9_.-]{3,60}/)) fail('Use 3–60 letters, numbers, dots, underscores or hyphens for the username.')
-          if (!(payload.role in ['DOCTOR','RECEPTION'])) fail('Choose Doctor or Reception/Cashier.')
-          def permissionsJson=staffPermissions(payload.role)
+          def access=staffAccess()
           def password=passwordText('password')
           def displayName=text('displayName',200,true)
           def out=ec.service.sync().name('org.moqui.impl.UserServices.create#UserAccount').disableAuthz().parameters([username:username,userFullName:displayName,newPassword:password,newPasswordVerify:password,requirePasswordChange:'N']).call()
-          if (ec.message.hasError() || !out.userId) fail('Account could not be created. Check the username.')
-          target=out.userId; create('Membership',[userId:target,role:payload.role,displayName:displayName,permissionsJson:permissionsJson,active:'Y'])
+          if (ec.message.hasError() || !out.userId) fail('Account could not be created. This username may already be in use; try another.')
+          target=out.userId; create('Membership',[userId:target,displayName:displayName,active:'Y']+access)
           break
         }
         case 'staff.update': {
@@ -994,11 +1064,37 @@
           def staff=get('Membership','userId',payload.userId)
           if (staff.role == 'OWNER' || staff.userId == ec.user.userId) fail('Owner access is always full and cannot be restricted here.')
           if (staff.active != 'Y') fail('This staff account is disabled.')
-          if (!(payload.role in ['DOCTOR','RECEPTION'])) fail('Choose Doctor or Reception/Cashier.')
-          if (!payload.containsKey('permissions')) fail('Choose the module permissions for this user.')
-          def permissionsJson=staffPermissions(payload.role)
-          staff.setAll([displayName:text('displayName',200,true),role:payload.role,permissionsJson:permissionsJson]).update()
+          if (!payload.clinicRoleId && !payload.containsKey('permissions')) fail('Choose the module permissions for this user.')
+          staff.setAll([displayName:text('displayName',200,true)]+staffAccess()).update()
           target=staff.userId
+          break
+        }
+        case 'role.save': {
+          allow(['OWNER'])
+          String name=text('name',60,true).replaceAll(/\s+/,' ')
+          if (!(payload.baseRole in ['DOCTOR','RECEPTION'])) fail('Choose the type of role.')
+          if (!payload.containsKey('permissions')) fail('Choose the module permissions for this role.')
+          def existing=payload.clinicRoleId ? get('ClinicRole','clinicRoleId',payload.clinicRoleId) : null
+          if (existing && existing.clinicRoleId != payload.clinicRoleId) fail('Role not found in your clinic.')
+          if (name.toLowerCase() in ['owner','administrator','doctor','reception','cashier','reception / cashier'] || query('ClinicRole').list().any { it.clinicRoleId != existing?.clinicRoleId && it.name.equalsIgnoreCase(name) }) fail('This role name is already used. Choose another name.')
+          def holders=existing ? query('Membership').condition('clinicRoleId',existing.clinicRoleId).forUpdate(true).list() : []
+          if (existing && existing.baseRole != payload.baseRole && holders.any { it.active == 'Y' }) fail('Staff already have this role, so its type cannot change. Create a new role instead.')
+          def fields=[name:name,baseRole:payload.baseRole,permissionsJson:staffPermissions(payload.baseRole)]
+          if (existing) existing.setAll(fields).update()
+          else { existing=[clinicRoleId:id()]; create('ClinicRole',existing+fields) }
+          // Everyone holding the role follows it at once, including people already signed in.
+          holders.each { if (it.organizationPartyId == org && it.role != 'OWNER') it.setAll([role:payload.baseRole,permissionsJson:fields.permissionsJson]).update() }
+          target=existing.clinicRoleId
+          break
+        }
+        case 'role.remove': {
+          allow(['OWNER'])
+          def custom=get('ClinicRole','clinicRoleId',payload.clinicRoleId)
+          if (custom.clinicRoleId != payload.clinicRoleId) fail('Role not found in your clinic.')
+          def holders=query('Membership').condition('clinicRoleId',custom.clinicRoleId).forUpdate(true).list()
+          if (holders.any { it.active == 'Y' }) fail('Staff still have this role. Give them another role first.')
+          holders.each { it.clinicRoleId=null; it.update() }
+          target=custom.clinicRoleId; custom.delete()
           break
         }
         case 'password.change': {
