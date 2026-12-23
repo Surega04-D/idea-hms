@@ -313,6 +313,8 @@ async function api(path, body) {
   }
 }
 function notify(message) {
+  // The sign-in page already shows why the session ended.
+  if ($("#auth-error")?.textContent === message) return;
   clearTimeout(toastTimer);
   $("#toast").textContent = message;
   $("#toast").classList.add("show");
