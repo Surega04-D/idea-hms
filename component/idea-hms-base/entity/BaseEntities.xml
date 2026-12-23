@@ -13,11 +13,22 @@
     <field name="billFooter" type="text-long"/>
     <!-- A small data URI, capped by clinic.print.save because it travels with the workspace state. -->
     <field name="billLogo" type="text-very-long"/>
+    <field name="billPaper" type="text-short"/>
+    <!-- Versions only; the larger images live in ClinicLetterhead and load on demand. -->
+    <field name="letterheadHeader" type="id"/>
+    <field name="letterheadFooter" type="id"/>
     <field name="pharmacyEnabled" type="text-indicator" default="'Y'"/>
     <field name="ownerUserId" type="id"/>
     <field name="nextPatient" type="number-integer" default="1"/>
     <field name="nextInvoice" type="number-integer" default="1"/>
     <field name="nextReceipt" type="number-integer" default="1"/>
+  </entity>
+  <entity entity-name="ClinicLetterhead" package="idea.hms">
+    <field name="organizationPartyId" type="id" is-pk="true"/>
+    <field name="part" type="text-short" is-pk="true"/>
+    <field name="contentType" type="text-short"/>
+    <field name="dataBase64" type="text-very-long"/>
+    <relationship type="one" related="idea.hms.Clinic"/>
   </entity>
   <entity entity-name="Membership" package="idea.hms">
     <field name="organizationPartyId" type="id" is-pk="true"/>

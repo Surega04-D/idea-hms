@@ -57,6 +57,7 @@ async function client(username) {
   }
   const auth = ok(await login.json());
   return {
+    get: (path) => context.get(path),
     async state() {
       return (await context.get("/state")).json();
     },
@@ -125,6 +126,7 @@ test.afterAll(async () => {
       "request_key",
       "audit_event",
       "membership",
+      "clinic_letterhead",
     ])
       sql(`DELETE FROM ${table} WHERE organization_party_id=${q(fixture.org)}`);
     sql(
@@ -525,7 +527,7 @@ test("bills and receipts print the clinic first, with a choice of A4 template", 
   await expect(page.getByRole("heading", { name: "Overview", exact: true })).toBeVisible();
   await page.goto(`${baseURL}/#/billing/invoices/${short.id}`);
   const sheet = page.locator(".bill-preview"),
-    choice = page.getByLabel("A4 print template", { exact: true });
+    choice = page.getByLabel("Print template", { exact: true });
   const pdf = async (name) => {
     const file = await page.pdf({ path: `output/qa/print-${name}.pdf`, preferCSSPageSize: true, printBackground: true });
     return (file.toString("latin1").match(/\/Type\s*\/Page\b/g) || []).length;
@@ -633,7 +635,7 @@ test("the owner's bill print design applies to every bill, for every member", as
   test.setTimeout(120000);
   const clinic = await tenant("design"),
     act = async (name, payload) => ok(await clinic.api.action(name, payload));
-  const design = { template: "centred", color: "#7a1f3d", footer: "Get well soon.\nOpen 9 to 6" };
+  const design = { paper: "a4", template: "centred", color: "#7a1f3d", footer: "Get well soon.\nOpen 9 to 6" };
   const png = `data:image/png;base64,${fs.readFileSync("tests/fixtures/clinical-valid.png").toString("base64")}`;
   // Only owners may change it, and only with values that print.
   await act("staff.create", { username: `${prefix}-desk`, displayName: "QA desk", role: "RECEPTION", password });
@@ -641,6 +643,11 @@ test("the owner's bill print design applies to every bill, for every member", as
   denied(await desk.action("clinic.print.save", design));
   for (const bad of [
     { template: "poster" },
+    { paper: "a3" },
+    { paper: "80mm" },
+    { paper: "a4", template: "roll" },
+    { letterheadHeader: "https://example.com/head.png" },
+    { letterheadFooter: `data:image/png;base64,${"A".repeat(400000)}` },
     { color: "red" },
     { color: "#ffff99" },
     { footer: "x".repeat(301) },
@@ -666,11 +673,11 @@ test("the owner's bill print design applies to every bill, for every member", as
   const drawer = page.getByRole("dialog"),
     preview = drawer.locator(".bill-preview");
   // A file that is not an image is refused before anything is saved.
-  await drawer.locator("#bill-logo-file").setInputFiles({ name: "logo.png", mimeType: "image/png", buffer: Buffer.from("not an image") });
+  await drawer.locator('[data-image="logo"] input').setInputFiles({ name: "logo.png", mimeType: "image/png", buffer: Buffer.from("not an image") });
   await expect(drawer.getByRole("alert")).toContainText("could not be read");
-  await drawer.locator("#bill-logo-file").setInputFiles("tests/fixtures/clinical-large.png");
+  await drawer.locator('[data-image="logo"] input').setInputFiles("tests/fixtures/clinical-large.png");
   await expect(preview.locator(".bill-logo")).toBeVisible();
-  await drawer.getByLabel("Default A4 template", { exact: true }).selectOption("centred");
+  await drawer.getByLabel("Default template", { exact: true }).selectOption("centred");
   await drawer.getByLabel("Colour", { exact: true }).fill(design.color);
   await drawer.getByLabel("Message at the end of the bill · optional", { exact: true }).fill(design.footer);
   await expect(preview).toHaveAttribute("data-template", "centred");
@@ -708,12 +715,12 @@ test("the owner's bill print design applies to every bill, for every member", as
     await expect(view.getByRole("heading", { name: "Overview", exact: true })).toBeVisible();
     await view.goto(`/#/billing/invoices/${bill.id}`);
     const sheet = view.locator(".bill-preview");
-    await expect(view.getByLabel("A4 print template", { exact: true })).toHaveValue("centred");
+    await expect(view.getByLabel("Print template", { exact: true })).toHaveValue("centred");
     await expect(sheet.locator(".bill-logo")).toBeVisible();
     await expect(sheet.locator(".bill-message")).toHaveText(design.footer);
     await expect(sheet.locator(".bill-clinic h2")).toHaveCSS("color", "rgb(122, 31, 61)");
     for (const template of ["classic", "centred", "compact", "letterhead"]) {
-      await view.getByLabel("A4 print template", { exact: true }).selectOption(template);
+      await view.getByLabel("Print template", { exact: true }).selectOption(template);
       const file = await view.pdf({ path: `output/qa/design-${template}.pdf`, preferCSSPageSize: true, printBackground: true });
       expect((file.toString("latin1").match(/\/Type\s*\/Page\b/g) || []).length).toBe(1);
     }
@@ -728,4 +735,107 @@ test("the owner's bill print design applies to every bill, for every member", as
   await drawer.getByRole("button", { name: "Save print design", exact: true }).click();
   await expect(card).toContainText("No logo added");
   expect((await clinic.api.state()).clinic.billLogo ?? null).toBeNull();
+});
+
+test("letterhead images and every paper size print at their own size", async ({ page }) => {
+  test.setTimeout(150000);
+  const clinic = await tenant("paper"),
+    other = await tenant("paper2"),
+    act = async (name, payload) => ok(await clinic.api.action(name, payload));
+  await act("clinic.save", { name: "QA Paper Clinic", phone: "9876543210", address: "12 Test Street", pincode: "600001", gstNumber: "33ABCDE1234F1Z5" });
+  const p = await act("patient.save", { name: "QA paper patient", phone: "9876543215", birthDate: "1990-01-01", sex: "Male" });
+  const line = (n) => ({ description: `QA root canal treatment ${n}`, quantity: 2, unitPrice: 1500 });
+  const short = await act("invoice.checkout", { patientId: p.id, lines: [line(1), line(2)], paymentAmount: 200, paymentMethod: "Cash" });
+  const long = await act("invoice.checkout", { patientId: p.id, lines: Array.from({ length: 30 }, (_, n) => line(n + 1)) });
+  await page.goto("/");
+  await page.getByLabel("Username", { exact: true }).fill(clinic.email);
+  await page.getByLabel("Password", { exact: true }).fill(password);
+  await submitSignIn(page);
+  await expect(page.getByRole("heading", { name: "Overview", exact: true })).toBeVisible();
+  const picture = async (width, height, text) =>
+    Buffer.from(
+      await page.evaluate(
+        ([width, height, text]) => {
+          const canvas = Object.assign(document.createElement("canvas"), { width, height }),
+            paint = canvas.getContext("2d");
+          paint.fillStyle = "#dbeafe";
+          paint.fillRect(0, 0, width, height);
+          paint.fillStyle = "#1e3a8a";
+          paint.font = `bold ${height / 3}px sans-serif`;
+          paint.fillText(text, 60, height / 1.7);
+          return canvas.toDataURL("image/png").split(",")[1];
+        },
+        [width, height, text],
+      ),
+      "base64",
+    );
+  const head = await picture(2400, 500, "QA LETTERHEAD"),
+    foot = await picture(2400, 200, "QA letterhead footer");
+  await page.goto("/#/settings");
+  const card = page.locator("section.card", { has: page.getByRole("heading", { name: "Bill print design", exact: true }) });
+  await card.getByRole("button", { name: "Edit", exact: true }).click();
+  const drawer = page.getByRole("dialog"),
+    preview = drawer.locator(".bill-preview");
+  // Letterhead uploads appear only for the letterhead template.
+  await expect(drawer.getByLabel("Letterhead header image", { exact: true })).toBeHidden();
+  await drawer.getByLabel("Default template", { exact: true }).selectOption("letterhead");
+  await expect(drawer.getByLabel("Clinic logo · optional", { exact: true })).toBeHidden();
+  await drawer.getByLabel("Letterhead header image", { exact: true }).setInputFiles({ name: "head.png", mimeType: "image/png", buffer: head });
+  await drawer.getByLabel("Letterhead footer image · optional", { exact: true }).setInputFiles({ name: "foot.png", mimeType: "image/png", buffer: foot });
+  await expect(preview.locator(".letterhead-image")).toHaveCount(2);
+  await page.screenshot({ path: "output/qa/paper-form.png", animations: "disabled" });
+  await drawer.getByRole("button", { name: "Save print design", exact: true }).click();
+  await expect(drawer).toHaveCount(0);
+  await expect(card).toContainText("Template: Own letterhead");
+  // The workspace carries only a version; each clinic can load only its own image.
+  const saved = (await clinic.api.state()).clinic;
+  expect(saved.letterheadHeader).toMatch(/^[0-9a-f-]{36}$/);
+  const load = (path) => page.evaluate(async (path) => { const r = await fetch(path); return [r.status, r.headers.get("content-type")]; }, path);
+  expect(await load("/letterhead?part=header")).toEqual([200, "image/png"]);
+  expect((await load("/letterhead?part=other"))[0]).toBe(404);
+  expect((await other.api.get("/letterhead?part=header")).status()).toBe(404);
+
+  const sheet = page.locator(".bill-preview"),
+    size = page.getByLabel("Paper size", { exact: true }),
+    template = page.getByLabel("Print template", { exact: true });
+  const print = async (name) => {
+    const file = (await page.pdf({ path: `output/qa/paper-${name}.pdf`, preferCSSPageSize: true, printBackground: true })).toString("latin1");
+    const box = file.match(/\/MediaBox\s*\[\s*0\s+0\s+([\d.]+)\s+([\d.]+)/);
+    return { pages: (file.match(/\/Type\s*\/Page\b/g) || []).length, width: Math.round((box[1] * 25.4) / 72), height: Math.round((box[2] * 25.4) / 72) };
+  };
+  const loaded = () => expect.poll(() => sheet.locator(".letterhead-image").evaluateAll((all) => all.every((i) => i.complete && i.naturalWidth > 0))).toBe(true);
+  await page.goto(`/#/billing/invoices/${short.id}`);
+  await expect(size).toHaveValue("a4");
+  await expect(template).toHaveValue("letterhead");
+  await loaded();
+  await expect(sheet.locator(".letterhead-image").first()).toBeVisible();
+  await expect(sheet.locator(".bill-clinic-details")).toBeHidden();
+  expect(await print("a4-letterhead")).toEqual({ pages: 1, width: 210, height: 297 });
+  await size.selectOption("a5");
+  await expect(template).toHaveValue("letterhead");
+  for (const name of ["letterhead", "classic", "centred", "compact"]) {
+    await template.selectOption(name);
+    expect(await print(`a5-${name}`)).toEqual({ pages: 1, width: 148, height: 210 });
+  }
+  for (const [paper, width] of [["80mm", 80], ["58mm", 58]]) {
+    await size.selectOption(paper);
+    await expect(template.locator("option")).toHaveText(["Standard", "Text only, no logo"]);
+    await expect(template).toHaveValue("roll");
+    await expect(sheet.locator(".letterhead-image").first()).toBeHidden();
+    await expect(sheet.locator(".roll-only").first()).toBeVisible();
+    expect(await sheet.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    const roll = await print(`roll-${paper}`);
+    expect(roll).toMatchObject({ pages: 1, width });
+  }
+  // However long the bill is, a roll prints it as one piece.
+  await page.goto(`/#/billing/invoices/${long.id}`);
+  await expect(sheet).toContainText("treatment 30");
+  await expect(size).toHaveValue("58mm");
+  const roll = await print("roll-long");
+  expect(roll).toMatchObject({ pages: 1, width: 58 });
+  expect(roll.height).toBeGreaterThan(297);
+  await page.goto(`/#/billing/accounts/${p.id}/payments`);
+  await page.locator('[data-action="receipt-view"],[data-action="receipt"]').first().click();
+  await expect(sheet.first()).toBeVisible();
+  expect(await print("roll-receipt")).toMatchObject({ pages: 1, width: 58 });
 });

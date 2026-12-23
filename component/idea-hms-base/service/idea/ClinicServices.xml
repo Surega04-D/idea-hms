@@ -121,10 +121,22 @@
         balances[p.patientId] = [billed:gross,paid:paid,received:received,due:gross-paid,advance:received-paid,billable:sum(charges.findAll { it.patientId == p.patientId && it.status == 'Billable' }),draft:invoices.findAll { it.patientId == p.patientId && it.status == 'Draft' }.sum { it.total ?: BigDecimal.ZERO } ?: BigDecimal.ZERO]
       }
       invoices.each { inv -> inv.paid = sum(allocations.findAll { it.invoiceId == inv.invoiceId }); inv.due = inv.status == 'Issued' ? inv.total-inv.paid : BigDecimal.ZERO }
-      result = [ok:true,mode:'clinic',speechEnabled:has('clinical.manage') && System.getenv('IDEA_SPEECH_URL') as boolean,user:[userId:ec.user.userId,name:access.displayName,role:access.role,permissions:access.permissions,isPlatformAdmin:access.isPlatformAdmin],clinic:clean(new LinkedHashMap(clinic),['name','phone','address','description','clinicType','pincode','gstNumber','pharmacyEnabled','billTemplate','billColor','billFooter','billLogo']),patients:patients,members:members,memberNames:memberNames,appointments:appointments,queue:queue,queueDate:queueDate.toString(),queueRecords:queueRecords,queueRecordDate:recordDay.toString(),queueSummary:queueSummary,serverNow:queueNow,followUps:followUps,visits:visits,billCareRecords:clinical ? careRecords.collect { clean(it,['invoiceId','patientId','doctorUserId','recordedByUserId','recordedAt','treatmentsJson','medicationsJson','healthSnapshotJson']) } : [],amendments:amendments,schedules:has('appointments.view') || access.role == 'OWNER' ? rows('DoctorSchedule') : [],services:services,medicines:medicines,medicineBatches:medicineBatches,charges:charges,invoices:invoices,lines:lines,receipts:receipts,refunds:refunds,balances:balances,
+      result = [ok:true,mode:'clinic',speechEnabled:has('clinical.manage') && System.getenv('IDEA_SPEECH_URL') as boolean,user:[userId:ec.user.userId,name:access.displayName,role:access.role,permissions:access.permissions,isPlatformAdmin:access.isPlatformAdmin],clinic:clean(new LinkedHashMap(clinic),['name','phone','address','description','clinicType','pincode','gstNumber','pharmacyEnabled','billTemplate','billColor','billFooter','billLogo','billPaper','letterheadHeader','letterheadFooter']),patients:patients,members:members,memberNames:memberNames,appointments:appointments,queue:queue,queueDate:queueDate.toString(),queueRecords:queueRecords,queueRecordDate:recordDay.toString(),queueSummary:queueSummary,serverNow:queueNow,followUps:followUps,visits:visits,billCareRecords:clinical ? careRecords.collect { clean(it,['invoiceId','patientId','doctorUserId','recordedByUserId','recordedAt','treatmentsJson','medicationsJson','healthSnapshotJson']) } : [],amendments:amendments,schedules:has('appointments.view') || access.role == 'OWNER' ? rows('DoctorSchedule') : [],services:services,medicines:medicines,medicineBatches:medicineBatches,charges:charges,invoices:invoices,lines:lines,receipts:receipts,refunds:refunds,balances:balances,
         audit:access.role == 'OWNER' ? rows('AuditEvent').sort { a,b -> b.createdAt <=> a.createdAt }.take(100).collect { clean(it,['action','targetId','userId','createdAt']) } : []]
       result.putAll(ec.service.sync().name('idea.ClinicalWorkflowServices.get#Context').call().clinicalContext ?: [:])
       ec.entity.makeValue('idea.hms.AuditEvent').setAll([auditEventId:UUID.randomUUID().toString(),organizationPartyId:org,userId:ec.user.userId,action:clinical ? 'clinical.workspace.read' : 'workspace.read',createdAt:ec.user.nowTimestamp]).create()
+    ]]></script></actions>
+  </service>
+  <service verb="get" noun="Letterhead" authenticate="anonymous-all" allow-remote="false">
+    <in-parameters><parameter name="part" required="true"/></in-parameters>
+    <out-parameters><parameter name="file" type="Map"/></out-parameters>
+    <actions><script><![CDATA[
+      // Any active member may print the clinic's own letterhead.
+      String org=ec.service.sync().name('idea.SecurityServices.get#Access').call().membership.organizationPartyId
+      if (!org || !(part in ['header','footer'])) throw new IllegalArgumentException('Letterhead not found.')
+      def row=ec.entity.find('idea.hms.ClinicLetterhead').condition('organizationPartyId',org).condition('part',part).disableAuthz().useCache(false).one()
+      if (!row || row.organizationPartyId != org || row.part != part) throw new IllegalArgumentException('Letterhead not found.')
+      file=[dataBase64:row.dataBase64,contentType:row.contentType]
     ]]></script></actions>
   </service>
   <service verb="execute" noun="Action" authenticate="anonymous-all" allow-remote="false">
@@ -978,35 +990,47 @@
         }
         case 'clinic.print.save': {
           allow(['OWNER'])
-          String template=text('template',20,true), color=text('color',7).toLowerCase(), footer=text('footer',300)
-          if (!(template in ['classic','centred','compact','letterhead'])) fail('Choose a print template from the list.')
+          String paper=text('paper',10,true), template=text('template',20,true), color=text('color',7).toLowerCase(), footer=text('footer',300)
+          def templates=['a4':['classic','centred','compact','letterhead'],'a5':['classic','centred','compact','letterhead'],'80mm':['roll','rolltext'],'58mm':['roll','rolltext']]
+          if (!templates.containsKey(paper)) fail('Choose a paper size from the list.')
+          if (!(template in templates[paper])) fail('Choose a print template for this paper size.')
           if (color) {
             if (!(color ==~ /#[0-9a-f]{6}/)) fail('Choose a valid bill colour.')
             // The clinic name must stay readable on white paper: at least 3:1 contrast.
             def channel = { int at -> double v=Integer.parseInt(color.substring(at,at+2),16)/255d; v<=0.03928d ? v/12.92d : Math.pow((v+0.055d)/1.055d,2.4d) }
             if (1.05d/(0.2126d*channel(1)+0.7152d*channel(3)+0.0722d*channel(5)+0.05d) < 3d) fail('This colour is too light to read on paper. Choose a darker one.')
           }
-          if (payload.containsKey('logo')) {
-            String logo=(payload.logo ?: '').toString()
-            if (logo) {
-              if (logo.length() > 80000) fail('The logo is too large. Choose a simpler image.')
-              def match=logo =~ /\Adata:image\/(png|jpeg);base64,([A-Za-z0-9+\/]+={0,2})\z/
-              if (!match.matches()) fail('Use a PNG or JPEG logo.')
-              def decoded
+          // Returns null to clear the image, or its checked type and data.
+          def image = { String key, String label, int maxLength, int maxWidth, int maxHeight ->
+            String value=(payload[key] ?: '').toString()
+            if (!value) return null
+            if (value.length() > maxLength) fail('The '+label+' is too large. Choose a simpler image.')
+            def match=value =~ /\Adata:image\/(png|jpeg);base64,([A-Za-z0-9+\/]+={0,2})\z/
+            if (!match.matches()) fail('Use a PNG or JPEG '+label+'.')
+            def decoded
+            try {
+              def stream=javax.imageio.ImageIO.createImageInputStream(new java.io.ByteArrayInputStream(java.util.Base64.decoder.decode(match.group(2))))
+              def reader=javax.imageio.ImageIO.getImageReadersByFormatName(match.group(1)).next()
               try {
-                def stream=javax.imageio.ImageIO.createImageInputStream(new java.io.ByteArrayInputStream(java.util.Base64.decoder.decode(match.group(2))))
-                def readers=javax.imageio.ImageIO.getImageReadersByFormatName(match.group(1))
-                def reader=readers.next()
-                try {
-                  reader.setInput(stream)
-                  if (reader.getWidth(0) <= 1000 && reader.getHeight(0) <= 1000) decoded=reader.read(0)
-                } finally { reader.dispose(); stream.close() }
-              } catch (Exception ignored) { decoded=null }
-              if (!decoded) fail('The logo cannot be read. Export it again as PNG or JPEG.')
-            }
-            clinic.billLogo=logo ?: null
+                reader.setInput(stream)
+                if (reader.getWidth(0) <= maxWidth && reader.getHeight(0) <= maxHeight) decoded=reader.read(0)
+              } finally { reader.dispose(); stream.close() }
+            } catch (Exception ignored) { decoded=null }
+            if (!decoded) fail('The '+label+' cannot be read. Export it again as PNG or JPEG.')
+            [value:value,contentType:'image/'+match.group(1),dataBase64:match.group(2)]
           }
-          clinic.setAll([billTemplate:template,billColor:color ?: null,billFooter:footer ?: null]).update(); target=org
+          if (payload.containsKey('logo')) clinic.billLogo=image('logo','logo',80000,1000,1000)?.value
+          ['header':'letterheadHeader','footer':'letterheadFooter'].each { part, versionField ->
+            String key='letterhead'+part.capitalize()
+            if (!payload.containsKey(key)) return
+            def checked=image(key,'letterhead '+part,400000,2000,1000)
+            def stored=ec.entity.find('idea.hms.ClinicLetterhead').condition('organizationPartyId',org).condition('part',part).disableAuthz().useCache(false).one()
+            if (stored && (stored.organizationPartyId != org || stored.part != part)) fail('Letterhead unavailable.')
+            if (stored) stored.delete()
+            if (checked) create('ClinicLetterhead',[part:part,contentType:checked.contentType,dataBase64:checked.dataBase64])
+            clinic.set(versionField,checked ? UUID.randomUUID().toString() : null)
+          }
+          clinic.setAll([billPaper:paper,billTemplate:template,billColor:color ?: null,billFooter:footer ?: null]).update(); target=org
           break
         }
         case 'staff.create': {

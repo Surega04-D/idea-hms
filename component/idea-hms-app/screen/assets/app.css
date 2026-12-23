@@ -2274,7 +2274,8 @@ body:not(.auth-page) :is(.app-shell, .drawer) :is(strong, b) {
 .bill-compose-summary .checkout-due { border-top: 0; padding-top: 0; }
 
 /* A4 bill and receipt templates: the clinic leads, the product is a small footer. */
-.bill-template{max-width:260px}
+.bill-template{display:flex;flex-wrap:wrap;gap:12px}
+.bill-template label{flex:0 1 230px}
 .bill-preview .print-head{display:flex;justify-content:space-between;align-items:flex-start;gap:24px}
 .bill-clinic{min-width:0;overflow-wrap:anywhere}
 .bill-clinic h2{font-size:22px;margin-bottom:6px;color:var(--bill-color,inherit)}
@@ -2283,8 +2284,8 @@ body:not(.auth-page) :is(.app-shell, .drawer) :is(strong, b) {
 .bill-logo{display:block;max-width:190px;max-height:72px;object-fit:contain;flex-shrink:0}
 .bill-message{white-space:pre-line;overflow-wrap:anywhere}
 .bill-swatch{display:inline-block;width:34px;height:14px;border-radius:4px;vertical-align:-2px;background:var(--bill-color,var(--brand-strong))}
-.bill-logo-field{display:flex;align-items:flex-end;gap:10px;flex-wrap:wrap}
-.bill-logo-field [hidden]{display:none}
+.bill-image-field{display:flex;align-items:flex-end;gap:10px;flex-wrap:wrap}
+.form-stack>[hidden],.bill-image-field [hidden]{display:none}
 input[type=color]{padding:4px;height:44px;cursor:pointer}
 .bill-preview .print-head{border-bottom-color:var(--bill-color,var(--line))}
 .bill-preview .print-total strong{color:var(--bill-color,inherit)}
@@ -2306,10 +2307,10 @@ input[type=color]{padding:4px;height:44px;cursor:pointer}
 .bill-preview[data-template=compact] .ledger-balance{padding:6px 10px;margin:0}
 .bill-preview[data-template=compact] .print-total{margin:10px 0;font-size:15px}
 .bill-preview[data-template=letterhead] .bill-clinic-details{display:none}
-.bill-preview[data-template=letterhead]::before{content:"Space for your printed letterhead";display:flex;align-items:center;justify-content:center;height:33mm;margin-bottom:16px;border:1px dashed var(--line);color:var(--muted);font-size:12px}
+.bill-preview[data-template=letterhead]:not([data-letterhead~=header])::before{content:"Space for your printed letterhead";display:flex;align-items:center;justify-content:center;height:33mm;margin-bottom:16px;border:1px dashed var(--line);color:var(--muted);font-size:12px}
 @media print{
   .bill-preview{box-sizing:border-box;position:relative;min-height:268mm;padding:0 0 14mm!important;border-radius:0}
-  .bill-preview[data-template=letterhead]::before{visibility:hidden}
+  .bill-preview[data-template=letterhead]:not([data-letterhead~=header])::before{visibility:hidden}
   .bill-footer{position:absolute;bottom:0;left:0;right:0;margin:0}
   .bill-items-print tr,.bill-preview .print-total{break-inside:avoid}
 }
@@ -2317,4 +2318,70 @@ input[type=color]{padding:4px;height:44px;cursor:pointer}
 @media screen and (max-width:600px){
   .bill-clinic-details{flex-direction:column;gap:8px}
   .bill-preview .print-head{flex-wrap:wrap}
+}
+
+/* Uploaded letterhead images fill the printable width and appear only on that template. */
+.letterhead-image{display:none;width:100%;object-fit:contain}
+.bill-preview[data-template=letterhead] .letterhead-image{display:block;max-height:60mm;margin-bottom:16px}
+.bill-preview[data-template=letterhead] .bill-footer .letterhead-image{max-height:30mm;margin-bottom:6px}
+.bill-preview[data-template=letterhead][data-letterhead~=footer] .bill-footer{border-top:0}
+.roll-only{display:none}
+
+/* A5: the same templates, scaled for a sheet half the size. */
+.bill-preview[data-paper=a5]{max-width:148mm;padding:10mm;font-size:12px}
+.bill-preview[data-paper=a5] .print-head{padding-bottom:14px;margin-bottom:14px;gap:14px}
+.bill-preview[data-paper=a5] .bill-clinic h2{font-size:18px}
+.bill-preview[data-paper=a5] .bill-side h2{font-size:15px}
+.bill-preview[data-paper=a5] .bill-logo{max-width:120px;max-height:52px}
+.bill-preview[data-paper=a5] :is(td,th){padding:6px;font-size:11px}
+.bill-preview[data-paper=a5] .bill-items-print table{min-width:0}
+.bill-preview[data-paper=a5] .print-total{margin:14px 0;font-size:15px}
+.bill-preview[data-paper=a5][data-template=compact] :is(td,th){padding:2px 6px;font-size:10px}
+.bill-preview[data-paper=a5][data-template=letterhead] .letterhead-image{max-height:42mm}
+.bill-preview[data-paper=a5][data-template=letterhead] .bill-footer .letterhead-image{max-height:20mm}
+.bill-preview[data-paper=a5][data-template=letterhead]::before{height:22mm!important}
+
+/* Thermal rolls: one narrow column, black only, and a page as long as the bill. */
+.bill-preview[data-paper$=mm]{box-sizing:content-box;width:72mm;max-width:none;padding:4mm;border-radius:0;font-size:12px;line-height:1.35;color:#000}
+.bill-preview[data-paper="58mm"]{width:48mm;padding:5mm;font-size:11px}
+.bill-preview[data-paper$=mm] *{color:#000!important;background:none!important;border-color:#000!important;letter-spacing:0}
+.bill-preview[data-paper$=mm] .print-head{display:block;text-align:center;padding-bottom:6px;margin-bottom:8px;border-bottom:1px dashed}
+.bill-preview[data-paper$=mm] .bill-clinic-details{display:block}
+.bill-preview[data-paper$=mm] .bill-clinic h2{font-size:16px;margin-bottom:2px}
+.bill-preview[data-paper$=mm] .bill-side{text-align:center;margin-top:6px}
+.bill-preview[data-paper$=mm] .bill-side h2{font-size:14px}
+.bill-preview[data-paper$=mm] .bill-logo{max-width:40mm;max-height:18mm;margin:0 auto 4px;filter:grayscale(1)}
+.bill-preview[data-template=rolltext] .bill-logo{display:none}
+.bill-preview[data-paper$=mm] :is(.mt,.mb,.gap-top-5){margin-block:4px}
+.bill-preview[data-paper$=mm] .small{font-size:11px}
+.bill-preview[data-paper="58mm"] .small{font-size:10px}
+.bill-preview[data-paper$=mm] .eyebrow{display:none}
+.bill-preview[data-paper$=mm] .pill{border:0;padding:0}
+.bill-preview[data-paper$=mm] .table-wrap{overflow:visible}
+.bill-preview[data-paper$=mm] table{width:100%;min-width:0;table-layout:auto}
+.bill-preview[data-paper$=mm] :is(td,th){padding:3px 0;font-size:inherit;line-height:1.3;border-bottom:0;white-space:normal;overflow-wrap:anywhere;vertical-align:top}
+.bill-preview[data-paper$=mm] :is(td,th).right{padding-left:6px;overflow-wrap:normal;white-space:nowrap}
+.bill-preview[data-paper$=mm] thead th{border-bottom:1px dashed}
+.bill-preview[data-paper$=mm] .bill-items-print :is(td,th):is(:nth-child(2),:nth-child(3),:nth-child(4)){display:none}
+.bill-preview[data-paper$=mm] .roll-only{display:block;font-size:.92em}
+.bill-preview[data-paper$=mm] .print-total{justify-content:space-between;gap:8px;margin:6px 0;padding-top:6px;border-top:1px dashed;font-size:15px}
+.bill-preview[data-paper$=mm] :is(.ledger-balance,.info-box){padding:4px 0;margin:0;border:0}
+.bill-preview[data-paper$=mm] .ledger-balance{flex-wrap:wrap;gap:2px 12px;white-space:nowrap}
+.bill-preview[data-paper$=mm] .detail-grid{display:block}
+.bill-preview[data-paper$=mm] .detail{margin-bottom:4px}
+.bill-preview[data-paper$=mm] .prescription-print{border-top:1px dashed;padding-top:6px}
+.bill-preview[data-paper$=mm] .prescription-print h2{font-size:13px}
+.bill-preview[data-paper$=mm] .prescription-print thead{display:none}
+.bill-preview[data-paper$=mm] .prescription-print :is(tr,td){display:block;padding:1px 0}
+.bill-preview[data-paper$=mm] .prescription-print tr{margin-bottom:5px}
+.bill-preview[data-paper$=mm] .bill-message{text-align:center}
+.bill-preview[data-paper$=mm] .bill-footer{margin-top:8px;padding-top:6px;border-top:1px dashed}
+@media print{
+  /* The workspace's rounded corners would clip a full-width letterhead. */
+  .app-shell,.app-shell>*{border-radius:0!important}
+  .bill-preview[data-paper=a5]{max-width:none;min-height:188mm}
+  .bill-preview[data-paper$=mm]{min-height:0;padding:0!important}
+  .bill-preview[data-paper$=mm] .bill-footer{position:static}
+  .bill-preview[data-template=letterhead][data-letterhead~=footer]{padding-bottom:44mm!important}
+  .bill-preview[data-paper=a5][data-template=letterhead][data-letterhead~=footer]{padding-bottom:32mm!important}
 }
