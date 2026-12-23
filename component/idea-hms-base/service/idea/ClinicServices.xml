@@ -509,7 +509,14 @@
           if (!(fields.sex in ['Female','Male','Other','Unknown'])) fail('Choose a valid sex.')
           if (fields.birthDate && fields.birthDate.after(new java.util.Date())) fail('Birth date must not be in the future.')
           if (fields.birthDate && fields.birthDate.toLocalDate().year < 1900) fail('Check the birth year. It must be 1900 or later.')
-          if (!(fields.phone ==~ /[+0-9() .-]{6,30}/) || fields.phone.replaceAll(/[^0-9]/,'').length() < 6) fail('Enter a valid phone number.')
+          // Older records may hold other numbers. Leave those editable until the number itself is changed.
+          if (fields.phone != existingPatient?.phone && !(fields.phone.replaceAll(/[() .-]/,'') ==~ /([+]?91|0)?[0-9]{10}/)) fail('Enter a 10-digit mobile number.')
+          // One record per person. The clinic lock above also stops two desks registering them together.
+          def identity = { row -> String digits=row.phone.toString().replaceAll(/[^0-9]/,''); [row.name.toString().trim().toLowerCase(java.util.Locale.ROOT).replaceAll(/\s+/,' '),digits.length()>10 ? digits.substring(digits.length()-10) : digits] }
+          if (!existingPatient || identity(existingPatient) != identity(fields)) {
+            def registered=query('Patient').list().find { it.patientId != existingPatient?.patientId && identity(it) == identity(fields) }
+            if (registered) fail('This patient is already registered as '+registered.mrn+'. Use the existing record.')
+          }
           if (payload.patientId) {
             existingPatient.setAll(fields).update(); target = existingPatient.patientId
           } else {

@@ -1245,14 +1245,41 @@ function drawer(
     ).focus();
   });
 }
+// The server refuses the same name and phone. Any other two matching details only warn,
+// because twins share a phone and birth date, and people change numbers.
+function similarPatients(data) {
+  const name = (v) => String(v || "").trim().toLowerCase().replace(/\s+/g, " ");
+  const phone = (v) => String(v || "").replace(/\D/g, "").slice(-10);
+  return state.patients
+    .map((p) => {
+      const sameName = name(p.name) === name(data.name),
+        samePhone = phone(p.phone) === phone(data.phone),
+        sameBirth = Boolean(p.birthDate) && localDate(toDate(p.birthDate)) === data.birthDate;
+      return { p, same: sameName && samePhone, similar: sameName + samePhone + sameBirth >= 2 };
+    })
+    .filter((m) => m.similar)
+    .sort((a, b) => b.same - a.same);
+}
 function patientForm(id, queueMode = false) {
   const p = id ? patient(id) : {};
+  let warned = "";
   drawer(
     id ? "Edit patient" : "Register patient",
     "A single patient record for all future visits.",
-    `<div class="form-grid">${field("Full name", "name", p.name, "text", 'required maxlength="200" autocomplete="name"', true)}${field("Date of birth", "birthDate", p.birthDate ? localDate(toDate(p.birthDate)) : "", "date", `${id && !p.birthDate ? "" : "required "}min="1900-01-01" max="${localDate()}"`)}${select("Sex", "sex", [["", "Select sex"], "Female", "Male", "Other", "Unknown"], p.sex, "required")}${field("Phone number", "phone", p.phone, "tel", 'required maxlength="30" autocomplete="tel"', true)}${area("Address · optional", "address", p.address, 'maxlength="2000"')}</div>${clinical.healthForm(p)}<div class="info-box mt">A patient ID is assigned automatically. Search existing patients before registering to avoid duplicate records.</div>`,
+    `<div class="form-grid">${field("Full name", "name", p.name, "text", 'required maxlength="200" autocomplete="name"', true)}${field("Date of birth", "birthDate", p.birthDate ? localDate(toDate(p.birthDate)) : "", "date", `${id && !p.birthDate ? "" : "required "}min="1900-01-01" max="${localDate()}"`)}${select("Sex", "sex", [["", "Select sex"], "Female", "Male", "Other", "Unknown"], p.sex, "required")}${field("Phone number", "phone", p.phone, "tel", `required maxlength="30" autocomplete="tel"${id ? "" : ' placeholder="10-digit mobile number" title="Enter a 10-digit mobile number" pattern="(?:\\+?91|0)?(?:[ .\\-]*[0-9]){10} *"'}`, true)}${area("Address · optional", "address", p.address, 'maxlength="2000"')}</div>${clinical.healthForm(p)}<div class="info-box mt">A patient ID is assigned automatically. Search existing patients before registering to avoid duplicate records.</div>`,
     queueMode ? "Give token" : "Save patient",
     async (data, key) => {
+      const matches = id ? [] : similarPatients(data);
+      const blocked = matches.some((m) => m.same);
+      const found = matches.map((m) => m.p.patientId).join();
+      if (blocked || (found && found !== warned)) {
+        warned = blocked ? "" : found;
+        $("#form-error").innerHTML =
+          `<div class="form-error" role="alert"><strong>${blocked ? "This patient is already registered" : "This patient may already be registered"}</strong>${matches.slice(0, 3).map(({ p: m }) => `<p><a href="#/patients/${esc(m.patientId)}/profile" data-action="patient-existing" data-id="${esc(m.patientId)}">${esc(m.name)} · ${esc(m.mrn)} · ${esc(m.phone)}</a></p>`).join("")}<p>${blocked ? "Open the existing record instead of registering again." : "Open the existing record, or choose Save as new patient if this is someone else."}</p></div>`;
+        $("#drawer-form button[type=submit]").textContent = blocked ? (queueMode ? "Give token" : "Save patient") : "Save as new patient";
+        $(".drawer-body").scrollTop = 0;
+        return;
+      }
       const out = await mutate(
         queueMode ? "queue.register" : "patient.save",
         { ...data, healthHistory: clinical.readHealth(data), ...(id ? { patientId: id } : {}) },
@@ -2331,6 +2358,9 @@ document.addEventListener("click", async (event) => {
         break;
       case "queue-remove":
         simpleAction("Remove from queue", "The token stays in today's history.", '<p>Remove this patient from the waiting queue?</p>', "Remove", "queue.cancel", {queueEntryId:id});
+        break;
+      case "patient-existing":
+        closeDrawer(); // The link itself opens the record.
         break;
       case "patient-new":
         patientForm();
