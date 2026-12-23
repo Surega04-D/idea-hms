@@ -2320,6 +2320,24 @@ input[type=color]{padding:4px;height:44px;cursor:pointer}
   .bill-preview .print-head{flex-wrap:wrap}
 }
 
+.settings-grid>div{display:flex;flex-direction:column;gap:22px;min-width:0}
+/* The last card in each column stretches, so both columns end on the same line. */
+.settings-grid>div>.card:last-child{flex:1}
+.settings-grid .card-head{min-height:68px}
+.settings-grid{align-items:stretch}
+.settings-grid .quick-action>div:not(.team-actions),.settings-grid .schedule-item>div:not(.team-actions){min-width:0;overflow-wrap:anywhere}
+.settings-grid .team-actions{flex-shrink:0;flex-wrap:nowrap}
+.settings-grid .schedule-item{align-items:center}
+.settings-grid .schedule-item:last-child{border:0;padding-bottom:0}
+.facts{margin:0;font-size:12px}
+.facts>div{display:grid;grid-template-columns:128px minmax(0,1fr);gap:14px;padding:9px 0;border-bottom:1px solid #eef2f5}
+.facts>div:first-child{padding-top:0}
+.facts>div:last-child{border:0}
+.facts dt{color:var(--muted)}
+.facts dd{margin:0;overflow-wrap:anywhere}
+.module-access:disabled{opacity:.6}
+.module-access:disabled .row{display:none}
+
 /* Uploaded letterhead images fill the printable width and appear only on that template. */
 .letterhead-image{display:none;width:100%;object-fit:contain}
 .bill-preview[data-template=letterhead] .letterhead-image{display:block;max-height:60mm;margin-bottom:16px}

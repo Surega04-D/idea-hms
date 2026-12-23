@@ -132,6 +132,7 @@ test.afterAll(async () => {
       "request_key",
       "audit_event",
       "membership",
+      "clinic_role",
     ])
       sql(
         `DELETE FROM ${table} WHERE organization_party_id=${quote(fixture.org)}`,
@@ -279,7 +280,8 @@ test("owner assigns View and Manage modules; reads, writes, live revocation and 
   expect(limited.amendments).toEqual([]);
   expect(limited.appointments).toEqual([]);
   expect(limited.schedules).toEqual([]);
-  expect(limited.audit).toEqual([]);
+  expect(limited.audit).toBeUndefined();
+  expect(limited.roles).toEqual([]);
   expect(limited.members.every((m) => !Object.hasOwn(m, "permissions"))).toBe(
     true,
   );
@@ -479,7 +481,6 @@ test("owner assigns View and Manage modules; reads, writes, live revocation and 
       "lines",
       "receipts",
       "refunds",
-      "audit",
     ])
       expect(empty[type], type).toEqual([]);
     await staffPage.goto("/");
@@ -496,4 +497,86 @@ test("owner assigns View and Manage modules; reads, writes, live revocation and 
     await staffContext.close();
   }
   expect(errors).toEqual([]);
+});
+
+test("the owner creates a role; staff follow it, and only owners can manage roles", async ({ page }) => {
+  test.setTimeout(150000);
+  const a = await tenant("roles"),
+    b = await tenant("roles2"),
+    act = async (name, payload) => ok(await a.api.action(name, payload));
+  const role = { name: "Accountant", baseRole: "RECEPTION", permissions: ["billing.view"] };
+  for (const bad of [{ name: "" }, { name: "Doctor" }, { name: "x".repeat(61) }, { baseRole: "OWNER" }, { permissions: ["settings.manage"] }, { permissions: undefined }])
+    denied(await a.api.action("role.save", { ...role, ...bad }));
+
+  await signIn(page, a.email);
+  await expect(page.getByRole("heading", { name: "Overview", exact: true })).toBeVisible();
+  await page.goto("/#/settings");
+  await expect(page.getByText("Recent activity")).toHaveCount(0);
+  const card = page.locator("section.card", { has: page.getByRole("heading", { name: "Roles", exact: true }) }),
+    drawer = page.getByRole("dialog");
+  await card.getByRole("button", { name: "Create role", exact: true }).click();
+  await drawer.getByLabel("Role name", { exact: true }).fill("Nurse");
+  await drawer.getByRole("button", { name: "Clear all", exact: true }).click();
+  await drawer.getByRole("checkbox", { name: "Clinical history: View", exact: true }).check();
+  await page.screenshot({ path: "output/qa/role-form.png", animations: "disabled" });
+  await drawer.getByRole("button", { name: "Create role", exact: true }).click();
+  await expect(drawer).toHaveCount(0);
+  await expect(card).toContainText("Nurse");
+  const nurse = (await a.api.state()).roles[0];
+  expect(nurse.permissions.sort()).toEqual(["clinical.view", "patients.view"]);
+  denied(await a.api.action("role.save", { ...role, name: " nurse " }));
+
+  await page.getByRole("button", { name: "Add staff", exact: true }).click();
+  await drawer.getByLabel("Full name", { exact: true }).fill("QA nurse");
+  await drawer.getByLabel("Username", { exact: true }).fill(`${prefix}-nurse`);
+  await drawer.getByLabel("Role", { exact: true }).selectOption({ label: "Nurse" });
+  await drawer.getByLabel("Initial password", { exact: true }).fill(password);
+  // The role decides the permissions, so they are shown but locked.
+  await expect(drawer.getByRole("checkbox", { name: "Clinical history: View", exact: true })).toBeChecked();
+  await expect(drawer.getByRole("checkbox", { name: "Billing & dues: Manage", exact: true })).toBeDisabled();
+  await drawer.getByRole("button", { name: "Create staff account", exact: true }).click();
+  await expect(drawer).toHaveCount(0);
+  await expect(page.locator(".quick-action", { hasText: "QA nurse" })).toContainText("Nurse");
+  for (const [name, width] of [["desktop", 1280], ["tablet", 820], ["phone", 360]]) {
+    await page.setViewportSize({ width, height: 900 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await page.screenshot({ path: `output/qa/settings-${name}.png`, fullPage: true, animations: "disabled" });
+  }
+
+  const nurseApi = await client(`${prefix}-nurse`);
+  let mine = await nurseApi.state();
+  expect(mine.user).toMatchObject({ role: "RECEPTION", roleName: "Nurse" });
+  expect(mine.user.permissions.sort()).toEqual(["clinical.view", "patients.view"]);
+  expect(mine.roles).toEqual([]);
+  denied(await nurseApi.action("patient.save", { name: "Forbidden", phone: "9876543218" }));
+  denied(await nurseApi.action("role.save", { ...role, permissions: ["billing.manage"] }));
+  denied(await nurseApi.action("role.remove", { clinicRoleId: nurse.clinicRoleId }));
+  // Extra permissions sent beside a role are ignored.
+  const userId = mine.user.userId;
+  await act("staff.update", { userId, displayName: "QA nurse", clinicRoleId: nurse.clinicRoleId, role: "DOCTOR", permissions: ["billing.manage"] });
+  mine = await nurseApi.state();
+  expect(mine.user.role).toBe("RECEPTION");
+  expect(mine.user.permissions).not.toContain("billing.manage");
+  // Another clinic can neither see, use, change nor remove the role.
+  expect((await b.api.state()).roles).toEqual([]);
+  denied(await b.api.action("role.save", { ...role, clinicRoleId: nurse.clinicRoleId }));
+  denied(await b.api.action("role.remove", { clinicRoleId: nurse.clinicRoleId }));
+  denied(await b.api.action("staff.create", { username: `${prefix}-cross`, displayName: "QA cross", password, clinicRoleId: nurse.clinicRoleId }));
+
+  // Editing the role reaches signed-in staff at once.
+  await act("role.save", { clinicRoleId: nurse.clinicRoleId, name: "Senior nurse", baseRole: "RECEPTION", permissions: ["patients.manage"] });
+  mine = await nurseApi.state();
+  expect(mine.user.roleName).toBe("Senior nurse");
+  expect(mine.user.permissions.sort()).toEqual(["patients.manage", "patients.view"]);
+  denied(await a.api.action("role.save", { clinicRoleId: nurse.clinicRoleId, name: "Senior nurse", baseRole: "DOCTOR", permissions: [] }));
+  denied(await a.api.action("role.remove", { clinicRoleId: nurse.clinicRoleId }));
+  await act("staff.update", { userId, displayName: "QA nurse", role: "RECEPTION", permissions: ["billing.view"] });
+  mine = await nurseApi.state();
+  expect(mine.user.roleName ?? null).toBeNull();
+  await act("role.remove", { clinicRoleId: nurse.clinicRoleId });
+  expect((await a.api.state()).roles).toEqual([]);
+  // A doctor-type role can be booked like a doctor.
+  const dentist = await act("role.save", { name: "Dentist", baseRole: "DOCTOR", permissions: ["clinical.manage"] });
+  await act("staff.update", { userId, displayName: "QA dentist", clinicRoleId: dentist.id });
+  await act("schedule.save", { doctorUserId: userId, weekday: 1, slotMinutes: 15, opensAt: "09:00", closesAt: "12:00" });
 });

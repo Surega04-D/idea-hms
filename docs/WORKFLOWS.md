@@ -9,7 +9,9 @@
 | Reception / Cashier | Patient registration, appointments, check-in, bills, receipts, dues and advances |
 | Doctor | Patient demographics, appointments, consultations and clinical history; no billing data |
 
-Reception never receives clinical visit notes from the API. Disabled staff lose clinic access even if they are already signed in.
+The owner can create more roles in Clinic settings, Roles, such as Nurse or Accountant. A role has a name, a type (staff, or doctor who can be booked and treats patients) and module permissions. Editing it changes access at once for everyone who has it. Its type cannot change, and it cannot be removed, while active staff have it.
+
+Reception does not receive clinical visit notes unless the owner grants Clinical history access. Disabled staff lose clinic access even if they are already signed in.
 
 ## New clinic accounts
 

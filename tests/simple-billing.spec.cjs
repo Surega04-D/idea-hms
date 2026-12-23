@@ -786,7 +786,10 @@ test("letterhead images and every paper size print at their own size", async ({ 
   await page.screenshot({ path: "output/qa/paper-form.png", animations: "disabled" });
   await drawer.getByRole("button", { name: "Save print design", exact: true }).click();
   await expect(drawer).toHaveCount(0);
-  await expect(card).toContainText("Template: Own letterhead");
+  await expect(card).toContainText("Own letterhead");
+  // Saving other settings does not pick a colour for the owner.
+  await expect(card).toContainText("Standard");
+  expect((await clinic.api.state()).clinic.billColor ?? null).toBeNull();
   // The workspace carries only a version; each clinic can load only its own image.
   const saved = (await clinic.api.state()).clinic;
   expect(saved.letterheadHeader).toMatch(/^[0-9a-f-]{36}$/);
@@ -827,6 +830,10 @@ test("letterhead images and every paper size print at their own size", async ({ 
     const roll = await print(`roll-${paper}`);
     expect(roll).toMatchObject({ pages: 1, width });
   }
+  // Going back from a roll returns to the clinic's own template, not to Classic.
+  await size.selectOption("a4");
+  await expect(template).toHaveValue("letterhead");
+  await size.selectOption("58mm");
   // However long the bill is, a roll prints it as one piece.
   await page.goto(`/#/billing/invoices/${long.id}`);
   await expect(sheet).toContainText("treatment 30");

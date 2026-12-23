@@ -36,7 +36,17 @@
     <field name="role" type="text-short"/>
     <field name="displayName" type="text-medium"/>
     <field name="permissionsJson" type="text-long"/>
+    <!-- Optional clinic-made role; role above stays DOCTOR or RECEPTION and drives every duty check. -->
+    <field name="clinicRoleId" type="id"/>
     <field name="active" type="text-indicator" default="'Y'"/>
+    <relationship type="one" related="idea.hms.Clinic"/>
+  </entity>
+  <entity entity-name="ClinicRole" package="idea.hms">
+    <field name="clinicRoleId" type="id" is-pk="true"/>
+    <field name="organizationPartyId" type="id"/>
+    <field name="name" type="text-medium"/>
+    <field name="baseRole" type="text-short"/>
+    <field name="permissionsJson" type="text-long"/>
     <relationship type="one" related="idea.hms.Clinic"/>
   </entity>
   <entity entity-name="AuditEvent" package="idea.hms">
