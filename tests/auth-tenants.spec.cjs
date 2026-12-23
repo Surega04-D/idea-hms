@@ -152,6 +152,20 @@ test("renews session tokens for signup, failed sign-in and sign-out", async ({ p
   });
   expect(invalid.status()).toBe(401);
 });
+test("shows an ended session message once, on the sign-in page", async ({ page, context }) => {
+  await page.goto(baseURL);
+  await page.getByLabel("Username", { exact: true }).fill("owner");
+  await page.getByLabel("Password", { exact: true }).fill(ownerPassword);
+  await submitSignIn(page);
+  await expect(page.locator(".sidebar")).toBeVisible();
+  await context.clearCookies();
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(page.locator("#auth-error")).toHaveText("Please sign in.");
+  await page.waitForTimeout(300);
+  // Check once: a retrying assertion would outlast the four-second pop-up.
+  expect(await page.locator("#toast").getAttribute("class")).not.toBe("show");
+});
+
 test("tenant self-registration, isolation, SaaS access controls and persistent sidebar", async ({
   page,
 }) => {
