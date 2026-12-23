@@ -141,6 +141,19 @@ const field = (
   `<label class="${full ? "full" : ""}">${esc(label)}<input name="${name}" type="${type}" value="${esc(value)}" ${extra}></label>`;
 const clinicAddress = () =>
   [state.clinic.address, state.clinic.pincode].filter(Boolean).join(" - ");
+// Bills and receipts share one A4 sheet. The template is remembered in this browser.
+const billTemplates = [
+  ["classic", "Classic"],
+  ["centred", "Centred"],
+  ["compact", "Compact"],
+  ["letterhead", "Own letterhead paper"],
+];
+let billTemplate = localStorage.getItem("idea.billTemplate");
+if (!billTemplates.some(([value]) => value === billTemplate)) billTemplate = "classic";
+const billSheet = (title, side, body) => {
+  const c = state.clinic;
+  return `<div class="bill-template no-print mb">${select("A4 print template", "billTemplate", billTemplates, billTemplate)}</div><section class="bill-preview" data-template="${esc(billTemplate)}" data-title="${esc(`${title} · ${c.name}`)}"><div class="print-head"><div class="bill-clinic"><div class="bill-clinic-details"><h2>${esc(c.name)}</h2><p class="small muted">${[clinicAddress(), c.phone].filter(Boolean).map(esc).join("<br>")}</p></div>${c.gstNumber ? `<p class="small muted">GSTIN: ${esc(c.gstNumber)}</p>` : ""}</div><div class="bill-side">${side}</div></div>${body}<footer class="bill-footer">Idea HMS by Ideastone Technologies</footer></section>`;
+};
 const area = (label, name, value = "", extra = "", full = true) =>
   `<label class="${full ? "full" : ""}">${esc(label)}<textarea name="${name}" ${extra}>${esc(value)}</textarea></label>`;
 const select = (label, name, options, value = "", extra = "", full = false) =>
@@ -2057,7 +2070,7 @@ function invoiceView(id, fullPage = false) {
   const planNote = planned.length
     ? `<section class="card draft-payment-plan no-print mb"><div class="card-body"><h3>Payments to record when issued</h3>${planned.map((row) => `<div class="between mt"><span>${esc(row.method)}${row.reference ? ` · ${esc(row.reference)}` : ""}</span><strong>${money(row.amount)}</strong></div>`).join("")}<p class="muted small mt">This is a saved draft. No payment has been recorded yet. Issue bill to finish.</p></div></section>`
     : "";
-  const body = `${planNote}<section class="bill-preview"><div class="print-head between"><div>${brand()}<p class="small muted mt">${esc(state.clinic.name)}<br>${esc(clinicAddress())}<br>${esc(state.clinic.phone || "")}${state.clinic.gstNumber ? `<br>GSTIN: ${esc(state.clinic.gstNumber)}` : ""}</p></div><div class="right"><h2>${esc(inv.invoiceNumber || "DRAFT")}</h2><p class="small muted mt">${esc(day(inv.issuedAt || inv.createdAt))}</p><div class="mt">${pill(invoiceStatus(inv))}</div></div></div><div class="between mb"><div><div class="eyebrow mb">BILL TO</div><strong>${esc(p.name)}</strong><p class="small muted gap-top-5">${esc(p.mrn)} · ${esc(p.phone)}</p></div>${inv.dueDate ? `<div class="small muted">Due: ${day(inv.dueDate)}</div>` : ""}</div><div class="table-wrap bill-items-print"><table><thead><tr><th>Item</th><th class="right">Qty</th><th>Unit</th><th class="right">Rate</th><th class="right">Amount</th></tr></thead><tbody>${lines.map((l) => `<tr><td>${esc(l.description)}${(l.batches || []).map((batch) => `<div class="muted small">Batch ${esc(batch.batchNumber)} · Exp ${esc(day(batch.expiryDate))} · ${esc(Number(batch.quantity))} ${esc(l.unit)}</div>`).join("")}</td><td class="right">${esc(Number(l.quantity))}</td><td>${esc(l.unit || "item")}</td><td class="right">${money(l.unitPrice)}</td><td class="right">${money(l.amount)}</td></tr>`).join("")}</tbody></table></div><div class="print-total"><span>Total</span><strong>${money(inv.total)}</strong></div>${inv.status === "Issued" ? `<div class="ledger-balance between"><span>Paid: ${money(inv.paid)}</span><strong>Due: ${money(inv.due)}</strong></div>` : ""}${inv.status === "Cancelled" ? `<div class="info-box">Cancelled: ${esc(inv.cancelReason)}</div>` : ""}${clinical.prescription(inv.prescriptionJson)}${nextAppointmentSummary(inv)}<p class="small muted mt">Thank you for choosing ${esc(state.clinic.name)}.</p></section><div class="row mt no-print">${canManage("billing") && inv.status === "Draft" ? button("Edit draft", "invoice-edit", id, "", "edit") + button("Issue bill", "invoice-issue", id, "primary", "check") : ""}${canManage("billing") && inv.status === "Issued" && Number(inv.due) > 0 ? button("Collect payment", "payment", id, "primary", "billing") : ""}${canManage("billing") && inv.status === "Issued" && Number(inv.due) > 0 && Number(b.advance) > 0 ? button("Apply advance", "advance-apply", id, "", "rupee") : ""}${owner() && inv.status !== "Cancelled" ? button("Cancel bill", "invoice-cancel", id, "danger") : ""}</div>`;
+  const body = `${planNote}${billSheet(inv.invoiceNumber || "Draft bill", `<h2>${esc(inv.invoiceNumber || "DRAFT")}</h2><p class="small muted mt">${esc(day(inv.issuedAt || inv.createdAt))}</p><div class="mt">${pill(invoiceStatus(inv))}</div>`, `<div class="between mb"><div><div class="eyebrow mb">BILL TO</div><strong>${esc(p.name)}</strong><p class="small muted gap-top-5">${esc(p.mrn)} · ${esc(p.phone)}</p></div>${inv.dueDate ? `<div class="small muted">Due: ${day(inv.dueDate)}</div>` : ""}</div><div class="table-wrap bill-items-print"><table><thead><tr><th>Item</th><th class="right">Qty</th><th>Unit</th><th class="right">Rate</th><th class="right">Amount</th></tr></thead><tbody>${lines.map((l) => `<tr><td>${esc(l.description)}${(l.batches || []).map((batch) => `<div class="muted small">Batch ${esc(batch.batchNumber)} · Exp ${esc(day(batch.expiryDate))} · ${esc(Number(batch.quantity))} ${esc(l.unit)}</div>`).join("")}</td><td class="right">${esc(Number(l.quantity))}</td><td>${esc(l.unit || "item")}</td><td class="right">${money(l.unitPrice)}</td><td class="right">${money(l.amount)}</td></tr>`).join("")}</tbody></table></div><div class="print-total"><span>Total</span><strong>${money(inv.total)}</strong></div>${inv.status === "Issued" ? `<div class="ledger-balance between"><span>Paid: ${money(inv.paid)}</span><strong>Due: ${money(inv.due)}</strong></div>` : ""}${inv.status === "Cancelled" ? `<div class="info-box">Cancelled: ${esc(inv.cancelReason)}</div>` : ""}${clinical.prescription(inv.prescriptionJson)}${nextAppointmentSummary(inv)}<p class="small muted mt">Thank you for choosing ${esc(state.clinic.name)}.</p>`)}<div class="row mt no-print">${canManage("billing") && inv.status === "Draft" ? button("Edit draft", "invoice-edit", id, "", "edit") + button("Issue bill", "invoice-issue", id, "primary", "check") : ""}${canManage("billing") && inv.status === "Issued" && Number(inv.due) > 0 ? button("Collect payment", "payment", id, "primary", "billing") : ""}${canManage("billing") && inv.status === "Issued" && Number(inv.due) > 0 && Number(b.advance) > 0 ? button("Apply advance", "advance-apply", id, "", "rupee") : ""}${owner() && inv.status !== "Cancelled" ? button("Cancel bill", "invoice-cancel", id, "danger") : ""}</div>`;
   if (fullPage)
     return layout(
       `<div class="invoice-detail-page"><div class="breadcrumb no-print"><a href="#/billing/invoices">Invoices</a>${icon("chevron", 11)}<span>${esc(inv.invoiceNumber || "Draft bill")}</span></div>${heading(inv.invoiceNumber || "Draft bill", "Bill and patient account status.", `<a class="btn" href="#/billing/invoices">${icon("back", 16)} Back to invoices</a><a class="btn" href="#/billing/accounts/${inv.patientId}">Open account</a>` + button("Print bill", "print", "", "primary", "print"))}${body}<div class="row mt no-print"><a class="text-btn" href="#/billing/invoices">Back to invoices</a></div></div>`,
@@ -2125,7 +2138,7 @@ function receiptView(id) {
   drawer(
     r.receiptNumber,
     group.length > 1 ? "Split payment receipt" : "Payment receipt",
-    `<section class="bill-preview"><div class="print-head between"><div>${brand()}<p class="muted small mt">${esc(state.clinic.name)}<br>${esc(clinicAddress())}<br>${esc(state.clinic.phone || "")}${state.clinic.gstNumber ? `<br>GSTIN: ${esc(state.clinic.gstNumber)}` : ""}</p></div><h2>RECEIPT</h2></div><dl class="detail-grid"><div class="detail"><dt>Receipt numbers</dt><dd>${esc(group.map((row) => row.receiptNumber).join(", "))}</dd></div><div class="detail"><dt>Received on</dt><dd>${esc(stamp(r.createdAt))}</dd></div><div class="detail"><dt>Patient</dt><dd>${esc(p.name)} · ${esc(p.mrn)}</dd></div></dl><table class="mt"><thead><tr><th>Method</th><th>Reference</th><th class="right">Amount</th></tr></thead><tbody>${group.map((row) => `<tr><td>${esc(row.method)}</td><td>${esc(row.reference || "—")}</td><td class="right mono">${money(row.amount)}</td></tr>`).join("")}</tbody></table><div class="print-total"><span>Amount received</span><strong>${money(total)}</strong></div><p class="muted small">The patient account shows the remaining bill balance.</p></section>`,
+    billSheet(r.receiptNumber, "<h2>RECEIPT</h2>", `<dl class="detail-grid"><div class="detail"><dt>Receipt numbers</dt><dd>${esc(group.map((row) => row.receiptNumber).join(", "))}</dd></div><div class="detail"><dt>Received on</dt><dd>${esc(stamp(r.createdAt))}</dd></div><div class="detail"><dt>Patient</dt><dd>${esc(p.name)} · ${esc(p.mrn)}</dd></div></dl><table class="mt"><thead><tr><th>Method</th><th>Reference</th><th class="right">Amount</th></tr></thead><tbody>${group.map((row) => `<tr><td>${esc(row.method)}</td><td>${esc(row.reference || "—")}</td><td class="right mono">${money(row.amount)}</td></tr>`).join("")}</tbody></table><div class="print-total"><span>Amount received</span><strong>${money(total)}</strong></div><p class="muted small">The patient account shows the remaining bill balance.</p>`),
     "Print receipt",
     null,
     true,
@@ -2833,6 +2846,24 @@ setInterval(() => {
     refresh().catch((error) => notify(error.message));
 }, 10000);
 setInterval(updateQueueTimers, 1000);
+document.addEventListener("change", (event) => {
+  if (event.target.name !== "billTemplate") return;
+  billTemplate = event.target.value;
+  localStorage.setItem("idea.billTemplate", billTemplate);
+  $$(".bill-preview").forEach((sheet) => (sheet.dataset.template = billTemplate));
+});
+// Browsers print the page title at the top and use it as the PDF file name.
+let screenTitle = "";
+window.addEventListener("beforeprint", () => {
+  const sheet = $(".drawer .bill-preview") || $(".bill-preview");
+  if (!sheet) return;
+  screenTitle = document.title;
+  document.title = sheet.dataset.title;
+});
+window.addEventListener("afterprint", () => {
+  if (screenTitle) document.title = screenTitle;
+  screenTitle = "";
+});
 window.addEventListener("focus", () => {
   captureBillDraft(false);
   if (state && !$(".drawer")) refresh({ preserveBill: true }).catch((e) => notify(e.message));

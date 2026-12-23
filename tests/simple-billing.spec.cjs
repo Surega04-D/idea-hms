@@ -507,3 +507,57 @@ test("one full-page bill save issues the invoice and payment; Billing has only I
   }
   expect(errors).toEqual([]);
 });
+
+test("bills and receipts print the clinic first, with a remembered A4 template", async ({ page }) => {
+  test.setTimeout(120000);
+  const clinic = await tenant("print"),
+    act = async (name, payload) => ok(await clinic.api.action(name, payload));
+  await act("clinic.save", { name: "QA Print Clinic", phone: "9876543210", address: "12 Test Street", pincode: "600001", gstNumber: "33ABCDE1234F1Z5" });
+  const p = await act("patient.save", { name: "QA print patient", phone: "9876543211", birthDate: "1990-01-01", sex: "Male" });
+  const line = (n) => ({ description: `QA care ${n}`, quantity: 1, unitPrice: 500 });
+  const short = await act("invoice.checkout", { patientId: p.id, lines: [line(1), line(2)], paymentAmount: 200, paymentMethod: "Cash" });
+  const long = await act("invoice.checkout", { patientId: p.id, lines: Array.from({ length: 30 }, (_, n) => line(n + 1)) });
+  await page.goto("/");
+  await page.getByLabel("Username", { exact: true }).fill(clinic.email);
+  await page.getByLabel("Password", { exact: true }).fill(password);
+  await submitSignIn(page);
+  await expect(page.getByRole("heading", { name: "Overview", exact: true })).toBeVisible();
+  await page.goto(`${baseURL}/#/billing/invoices/${short.id}`);
+  const sheet = page.locator(".bill-preview"),
+    choice = page.getByLabel("A4 print template", { exact: true });
+  const pdf = async (name) => {
+    const file = await page.pdf({ path: `output/qa/print-${name}.pdf`, preferCSSPageSize: true, printBackground: true });
+    return (file.toString("latin1").match(/\/Type\s*\/Page\b/g) || []).length;
+  };
+  await expect(sheet.locator(".print-head")).toContainText("QA Print Clinic");
+  await expect(sheet.locator(".print-head")).not.toContainText("Idea HMS");
+  await expect(sheet.locator(".wordmark")).toHaveCount(0);
+  await expect(sheet.locator(".bill-footer")).toHaveText("Idea HMS by Ideastone Technologies");
+  for (const template of ["classic", "centred", "compact", "letterhead"]) {
+    await choice.selectOption(template);
+    await expect(sheet).toHaveAttribute("data-template", template);
+    await expect(sheet).toContainText("GSTIN: 33ABCDE1234F1Z5");
+    expect(await pdf(template)).toBe(1);
+  }
+  await expect(sheet.locator(".bill-clinic-details")).toBeHidden();
+  // The printed page title names the bill, then the screen title comes back.
+  const before = await page.title();
+  await page.evaluate(() => window.dispatchEvent(new Event("beforeprint")));
+  expect(await page.title()).toMatch(/ · QA Print Clinic$/);
+  await page.evaluate(() => window.dispatchEvent(new Event("afterprint")));
+  expect(await page.title()).toBe(before);
+  await page.reload();
+  await expect(choice).toHaveValue("letterhead");
+  await choice.selectOption("classic");
+  await page.goto(`${baseURL}/#/billing/invoices/${long.id}`);
+  await expect(sheet).toContainText("QA care 30");
+  expect(await pdf("long-classic")).toBe(2);
+  await choice.selectOption("compact");
+  // The largest bill the server accepts still fits one page.
+  expect(await pdf("long-compact")).toBe(1);
+  await page.goto(`${baseURL}/#/billing/accounts/${p.id}/payments`);
+  await page.locator('[data-action="receipt-view"],[data-action="receipt"]').first().click();
+  await expect(page.locator(".drawer .bill-footer")).toBeVisible();
+  await expect(choice).toHaveValue("compact");
+  expect(await pdf("receipt")).toBe(1);
+});
