@@ -25,7 +25,7 @@ One patient record is reused for every future visit. Edit demographic details fr
 
 Open Queue → Add patient. Choose an existing patient or Register new patient, then Give token. The patient joins the end of today's queue; token numbers restart each day.
 
-Call next displays the next patient's token and name. When that patient finishes, choose Done, then Call next again. If the called patient is absent, choose Not here to skip them without counting a completed visit. Queue registration uses the same full patient form as Patients. Arrival and call times are recorded automatically, and waiting duration updates live. Choose Walk-in or link today’s Appointment when adding an existing patient. Appointment check-in also gives a token automatically. A token linked to one appointment cannot be reassigned to another while active. Open Records to review daily walk-ins, appointment arrivals and completed visits, or choose an earlier date.
+Call next displays the next patient's token and name. When that patient finishes, choose Done, then Call next again. If the called patient is absent, choose Not here to skip them without counting a completed visit. If a skipped or removed patient comes back, add them again with the same appointment; they get a new token. Queue registration uses the same full patient form as Patients. Arrival and call times are recorded automatically, and waiting duration updates live. Choose Walk-in or link today’s Appointment when adding an existing patient. Appointment check-in also gives a token automatically. A token linked to one appointment cannot be reassigned to another while active. Open Records to review daily walk-ins, appointment arrivals and completed visits, or choose an earlier date.
 
 ## Appointments
 

@@ -435,3 +435,34 @@ test("one payment clears the pending balance from the oldest bill and keeps only
   await page.reload();
   await expect(page.getByRole("button",{name:"Record advance",exact:true})).toBeVisible();
 });
+
+test("a patient removed or skipped in the queue can rejoin for the same appointment, but not once finished", async ({page}) => {
+  const p=await newPatient("QA rejoin patient");
+  const appointmentId=ok(await clinic.api.action("appointment.book",{patientId:p,doctorUserId:doctorId,startsAt:`${bookingDate}T10:00`,reason:"QA rejoin"})).id;
+  await openAsOwner(page,`patients/${p}/appointments`);
+  await expect(page.getByRole("button",{name:"Reschedule",exact:true})).toBeVisible();
+  await expect(page.getByRole("button",{name:"Start visit",exact:true})).toHaveCount(0);
+  sql(`UPDATE appointment SET starts_at=now(), ends_at=now()+interval '15 minutes' WHERE appointment_id=${q(appointmentId)}`);
+  await page.reload();
+  await expect(page.getByRole("button",{name:"Start visit",exact:true})).toBeVisible();
+  const join=()=>clinic.api.action("queue.join",{patientId:p,arrivalType:"Appointment",appointmentId});
+  const first=ok(await join()).id;
+  ok(await clinic.api.action("queue.cancel",{queueEntryId:first}));
+  const second=ok(await join()).id;
+  expect(second).not.toBe(first);
+  sql(`UPDATE queue_entry SET status='Called' WHERE queue_entry_id=${q(second)}`);
+  ok(await clinic.api.action("queue.skip",{queueEntryId:second}));
+  const third=ok(await join()).id;
+  sql(`UPDATE queue_entry SET status='Called' WHERE queue_entry_id=${q(third)}`);
+  ok(await clinic.api.action("queue.finish",{queueEntryId:third}));
+  expect((await join()).error).toContain("already recorded");
+});
+
+test("patient and amount mistakes are refused with the real reason", async () => {
+  const valid={name:"QA checked patient",phone:"9876543210",birthDate:"1990-01-15",sex:"Unknown"};
+  expect((await clinic.api.action("patient.save",{...valid,phone:"------"})).error).toContain("valid phone");
+  expect((await clinic.api.action("patient.save",{...valid,birthDate:"0199-01-15"})).error).toContain("birth year");
+  const p=ok(await clinic.api.action("patient.save",{...valid,phone:"+91 (98765) 43210"})).id;
+  expect((await clinic.api.action("receipt.create",{patientId:p,amount:100000000,method:"Cash"})).error).toContain("99,999,999");
+  expect((await clinic.api.action("receipt.create",{patientId:p,amount:"abc",method:"Cash"})).error).toContain("valid amount");
+});

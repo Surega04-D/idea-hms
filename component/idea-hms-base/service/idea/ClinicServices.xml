@@ -194,11 +194,10 @@
         value
       }
       def money = { value ->
-        try {
-          def n = new BigDecimal(value.toString())
-          if (n.scale() > 2 || n < 0 || n > 99999999) fail('Use an amount from 0 to 99,999,999 with up to two decimals.')
-          n.setScale(2)
-        } catch (Exception e) { fail('Enter a valid amount with up to two decimals.') }
+        BigDecimal n
+        try { n = new BigDecimal(value.toString()) } catch (Exception e) { fail('Enter a valid amount with up to two decimals.') }
+        if (n.scale() > 2 || n < 0 || n > 99999999) fail('Use an amount from 0 to 99,999,999 with up to two decimals.')
+        n.setScale(2)
       }
       def now = ec.user.nowTimestamp
       def id = { UUID.randomUUID().toString() }
@@ -480,7 +479,8 @@
         if (arrivalType == 'Appointment') {
           appointment=get('Appointment','appointmentId',appointmentId)
           if (appointment.patientId != patientId || appointment.startsAt.toLocalDateTime().toLocalDate() != today.toLocalDate() || !(appointment.status in ['Booked','Checked in'])) fail('Choose an appointment for this patient today.')
-          if (entries.any { it.appointmentId == appointmentId && it.queueEntryId != active?.queueEntryId }) fail('An arrival is already recorded for this appointment.')
+          // A removed or skipped patient can come back for the same booking with a new token.
+          if (entries.any { it.appointmentId == appointmentId && it.queueEntryId != active?.queueEntryId && !(it.status in ['Cancelled','Skipped']) }) fail('An arrival is already recorded for this appointment.')
           if (appointment.status == 'Booked') { appointment.status='Checked in'; appointment.update() }
         } else if (appointmentId) fail('Choose Appointment to link a booking.')
         if (active) {
@@ -508,7 +508,8 @@
           }
           if (!(fields.sex in ['Female','Male','Other','Unknown'])) fail('Choose a valid sex.')
           if (fields.birthDate && fields.birthDate.after(new java.util.Date())) fail('Birth date must not be in the future.')
-          if (!(fields.phone ==~ /[+0-9() .-]{6,30}/)) fail('Enter a valid phone number.')
+          if (fields.birthDate && fields.birthDate.toLocalDate().year < 1900) fail('Check the birth year. It must be 1900 or later.')
+          if (!(fields.phone ==~ /[+0-9() .-]{6,30}/) || fields.phone.replaceAll(/[^0-9]/,'').length() < 6) fail('Enter a valid phone number.')
           if (payload.patientId) {
             existingPatient.setAll(fields).update(); target = existingPatient.patientId
           } else {
