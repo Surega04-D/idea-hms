@@ -1,8 +1,8 @@
 import { billSection, createClinicalWorkflow } from "./clinical.js?v=0.2.0-billing11";
-// idea HMS: a small Moqui-backed clinic workspace. All records come from the server.
+// Idea HMS: a small Moqui-backed clinic workspace. All records come from the server.
 import { initSpeech } from "./speech.js?v=0.2.0-billing11";
 import "./loading.js?v=0.2.0-r1";
-import { createAuthViews } from "./auth-ui.js?v=0.2.0-workflow-repairs1";
+import { createAuthViews } from "./auth-ui.js?v=0.2.0-logo15";
 const $ = (s, root = document) => root.querySelector(s);
 const $$ = (s, root = document) => [...root.querySelectorAll(s)];
 const esc = (v = "") =>
@@ -57,7 +57,7 @@ const icon = (name, size = 17) =>
 const diamond = (cls = "") =>
   `<img class="diamond ${cls}" src="/assets/diamond.svg" alt="" width="31" height="31">`;
 const brand = () =>
-  `<div class="wordmark"><idea-diamond aria-hidden="true"></idea-diamond><span class="brand-name">idea<span class="brand-product">HMS</span></span></div>`;
+  `<div class="wordmark"><idea-diamond aria-hidden="true"></idea-diamond><span class="brand-text"><span class="brand-name">Idea <span class="brand-product">HMS</span></span><span class="brand-company">by Ideastone Technologies</span></span></div>`;
 const initials = (name) =>
   String(name || "?")
     .split(" ")
@@ -425,17 +425,17 @@ function layout(body, active) {
           ? [["medicines", "Medicines", "medicine"]]
           : []),
       ];
-  document.title = `${platform ? "SaaS admin" : state.clinic.name} · idea HMS`;
+  document.title = `${platform ? "SaaS admin" : state.clinic.name} · Idea HMS`;
   $("#app").innerHTML =
     `<button class="sidebar-scrim" data-action="close-navigation" tabindex="-1" aria-label="Close navigation"></button>
     <aside class="sidebar" id="clinic-sidebar" aria-label="Workspace navigation">
-      <a class="brand" href="#/${home}" aria-label="idea HMS overview">${brand()}<p class="powered">IDEASTONE TECHNOLOGIES</p></a>
+      <a class="brand" href="#/${home}" aria-label="Idea HMS overview">${brand()}</a>
       <button class="btn ghost icon sidebar-close" data-action="close-navigation" aria-label="Close navigation">${icon("close", 17)}</button>
       <div class="nav-heading">${platform ? "SaaS administration" : "Clinic workspace"}</div>
       <nav aria-label="Main navigation">${links.map(([id, label, ico]) => `<a class="nav-link ${id === active ? "active" : ""}" href="#/${id}" title="${label}" aria-label="${label}" ${id === "billing" ? `data-action="billing-toggle" aria-controls="billing-submenu" aria-expanded="${billingExpanded}"` : ""} ${id === active ? 'aria-current="page"' : ""}>${icon(ico)}<span class="nav-label">${label}</span>${id === "billing" ? `<span class="nav-label nav-chevron">${icon(billingExpanded ? "down" : "chevron", 12)}</span>` : ""}${id === "appointments" ? `<span class="count">${state.appointments.filter((a) => localDate(toDate(a.startsAt)) === localDate() && !["Cancelled", "No show", "Completed"].includes(a.status)).length}</span>` : ""}</a>${id === "billing" ? billingNavigation(billingExpanded) : ""}`).join("")}</nav>
       <div class="sidebar-bottom">${!platform && owner() ? `<div class="nav-heading">Administration</div><a href="#/settings" class="nav-link ${active === "settings" ? "active" : ""}" title="Clinic settings" aria-label="Clinic settings">${icon("settings")}<span class="nav-label">Clinic settings</span></a>` : ""}
       ${state.user.isPlatformAdmin ? button(platform ? "Internal workspace" : "SaaS admin", "workspace-switch", platform ? "clinic" : "platform", "small ghost platform-return", platform ? "clinic" : "overview") : ""}
-      <div class="sidebar-footnote">A simpler day at your clinic.<br><span class="small">idea HMS · v0.2.0</span></div>
+      <div class="sidebar-footnote">A simpler day at your clinic.<br><span class="small">Idea HMS · v0.2.0</span></div>
       <div class="user-menu"><button class="account-menu" data-action="change-password" aria-label="Change password" title="${esc(state.user.name)} · Change password">${avatar(state.user.name, "tiny")}<span class="account-copy"><strong>${esc(state.user.name)}</strong><small>${esc(roleLabel(state.user.role))}</small></span></button><button class="btn ghost icon" data-action="logout" aria-label="Sign out" title="Sign out">${icon("logout", 15)}</button></div></div>
     </aside>
     <main class="app-shell"><header class="topbar">

@@ -24,13 +24,13 @@ export function createAuthViews({
     app().innerHTML = `<main class="login-shell auth-shell"><div class="auth-surface">
       <idea-auth-field></idea-auth-field>
       <section class="auth-foreground" aria-label="${signup ? "Create clinic account" : "Clinic sign in"}">
-        <a class="auth-brand" href="#/sign-in" aria-label="idea HMS sign in">${brand()}</a>
+        <a class="auth-brand" href="#/sign-in" aria-label="Idea HMS sign in">${brand()}</a>
         <p class="auth-tagline">Your clinic workspace</p>
         <div class="auth-card-shell"><div class="auth-card ${signup ? "signup-card" : ""}">${content}</div></div>
         <p class="auth-page-note">Appointments, patient records and billing, together.</p>
       </section>
       <p class="auth-credit">Built for your clinic. By Ideastone Technologies.</p>
-    </div><footer class="auth-footer"><span>idea <b>HMS</b></span><i aria-hidden="true"></i><span>IDEASTONE TECHNOLOGIES</span></footer></main>`;
+    </div><footer class="auth-footer"><span>Idea <b>HMS</b></span><i aria-hidden="true"></i><span>IDEASTONE TECHNOLOGIES</span></footer></main>`;
   }
   const errorBox = () =>
     '<div id="auth-error" role="alert" aria-live="polite"></div>';
@@ -39,13 +39,13 @@ export function createAuthViews({
       `<div class="form-error">${esc(message)}</div>`;
   };
   function signIn(error = "", email = loginPrefill) {
-    document.title = "Sign in · idea HMS";
+    document.title = "Sign in · Idea HMS";
     frame(`<form class="login-form" id="login-form"><div class="auth-card-symbol" aria-hidden="true">${icon("clinic", 24)}</div>
       <h2>Welcome back</h2><p class="auth-description">Sign in to your clinic workspace.</p>${errorBox()}
       <div class="form-stack">${field("Username", "username", email, "text", 'required autocomplete="username" placeholder="Owner email or staff username" maxlength="200"')}
       ${field("Password", "password", "", "password", 'required autocomplete="current-password" placeholder="Enter your password" maxlength="200"')}
       <button class="btn primary" type="submit">Sign in ${icon("arrow", 16)}</button></div>
-      <div class="auth-switch">New to idea HMS?<a href="#/create-account">Create account</a></div>
+      <div class="auth-switch">New to Idea HMS?<a href="#/create-account">Create account</a></div>
       <p class="auth-security-note">${icon("shield", 12)} Each clinic has its own private workspace.</p></form>`);
     if (error) showError(error);
     query("#login-form").addEventListener("submit", async (event) => {
@@ -68,7 +68,7 @@ export function createAuthViews({
     });
   }
   function signUp() {
-    document.title = "Create a clinic account · idea HMS";
+    document.title = "Create a clinic account · Idea HMS";
     if (step === 2) return ownerStep();
     clinicStep();
   }

@@ -1,4 +1,4 @@
-# idea HMS clinic workflow
+# Idea HMS clinic workflow
 
 ## Who does what
 

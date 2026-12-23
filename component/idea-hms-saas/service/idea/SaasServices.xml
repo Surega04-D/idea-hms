@@ -78,7 +78,7 @@
         def clinic=ec.entity.find('idea.hms.Clinic').condition('organizationPartyId',tenant.organizationPartyId).disableAuthz().one()
         [tenantId:tenant.tenantId,workspaceCode:tenant.workspaceCode,name:clinic?.name,phone:clinic?.phone,ownerEmail:tenant.ownerEmail,status:tenant.status,statusReason:tenant.statusReason,createdAt:tenant.createdAt,staffCount:ec.entity.find('idea.hms.Membership').condition('organizationPartyId',tenant.organizationPartyId).condition('active','Y').disableAuthz().count()]
       }
-      result=[ok:true,mode:'platform',user:[userId:ec.user.userId,name:'SaaS administrator',role:'PLATFORM_ADMIN',isPlatformAdmin:true],clinic:[name:'idea HMS Platform'],tenants:tenants,patients:[],members:[],appointments:[],visits:[],amendments:[],schedules:[],invoices:[],lines:[],receipts:[],refunds:[],balances:[:],audit:[]]
+      result=[ok:true,mode:'platform',user:[userId:ec.user.userId,name:'SaaS administrator',role:'PLATFORM_ADMIN',isPlatformAdmin:true],clinic:[name:'Idea HMS Platform'],tenants:tenants,patients:[],members:[],appointments:[],visits:[],amendments:[],schedules:[],invoices:[],lines:[],receipts:[],refunds:[],balances:[:],audit:[]]
     ]]></script></actions>
   </service>
   <service verb="execute" noun="PlatformAction" authenticate="anonymous-all" allow-remote="false">
