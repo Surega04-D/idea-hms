@@ -17,7 +17,7 @@ Choose **Create account** from sign-in, enter clinic details and a unique worksp
 
 ## Patients
 
-Open Patients and search by name, phone or patient ID before registering. Select Register patient and enter name, birth date, sex, phone and optional address. The server assigns an `IH-00001` style ID. The patient page contains Patient details, Appointments, Visits & clinical history, and Bills & balance, according to your role.
+Open Patients and search by name, phone or patient ID before registering. The phone must be a 10-digit mobile number; +91 or 0 in front is accepted. The same name and phone number cannot be registered twice; the message links the existing record. If two other details match, such as phone and birth date for twins, the form warns first and staff can choose Save as new patient. Select Register patient and enter name, birth date, sex, phone and optional address. The server assigns an `IH-00001` style ID. The patient page contains Patient details, Appointments, Visits & clinical history, and Bills & balance, according to your role.
 
 One patient record is reused for every future visit. Edit demographic details from Patient details. Clinical information belongs to the visit record.
 
