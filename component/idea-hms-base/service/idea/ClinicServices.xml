@@ -292,17 +292,19 @@
         if (sum(rows) > 99999999) fail('The total payment must be at most 99,999,999.')
         rows
       }
-      def recordPayments = { String patientId, invoice, List payments ->
+      def recordPayments = { String patientId, List invoices, List payments ->
         if (!payments) return null
         String groupId=id()
-        def remaining=invoice ? invoice.total-sum(query('Allocation').condition('invoiceId',invoice.invoiceId).list()) : BigDecimal.ZERO
+        def owed=invoices.collect { [invoiceId:it.invoiceId,left:it.total-sum(query('Allocation').condition('invoiceId',it.invoiceId).list())] }
         payments.eachWithIndex { row, index ->
           String receiptId=index == 0 ? groupId : id()
           int number=clinic.nextReceipt as int; clinic.nextReceipt=number+1
           create('Receipt',[receiptId:receiptId,paymentGroupId:groupId,patientId:patientId,receiptNumber:'RCT-'+number.toString().padLeft(5,'0'),amount:row.amount,method:row.method,reference:row.reference,createdAt:now,createdBy:ec.user.userId])
-          if (invoice) {
-            def applied=row.amount.min(remaining)
-            if (applied > 0) { create('Allocation',[allocationId:id(),receiptId:receiptId,invoiceId:invoice.invoiceId,amount:applied]); remaining-=applied }
+          // Fill each bill in order. Anything left over stays on the receipt as patient advance.
+          def unused=row.amount
+          owed.each { bill ->
+            def applied=unused.min(bill.left)
+            if (applied > 0) { create('Allocation',[allocationId:id(),receiptId:receiptId,invoiceId:bill.invoiceId,amount:applied]); bill.left-=applied; unused-=applied }
           }
         }
         clinic.update()
@@ -856,7 +858,7 @@
           if(visitId){def request=query('VisitBillRequest').condition('visitId',visitId).one();if(request){if(request.organizationPartyId!=org)fail('Billing request not found.');request.status=checkout?'Billed':'Draft';request.invoiceId=target;request.update()}}
           if (checkout) issueMedicineStock(invoice)
           if (advance > 0) allocate(invoice,advance)
-          if (checkout) recordPayments(patient.patientId,invoice,payments)
+          if (checkout) recordPayments(patient.patientId,[invoice],payments)
           if (checkout) ec.service.sync().name('idea.BillingCareServices.record#Care').parameters([invoiceId:target,care:care]).call()
           break
         }
@@ -876,7 +878,7 @@
           if(invoice.visitId){def request=query('VisitBillRequest').condition('visitId',invoice.visitId).one();if(request){if(request.organizationPartyId!=org)fail('Billing request not found.');request.status='Billed';request.update()}}
           issueMedicineStock(invoice)
           if (advance > 0) allocate(invoice,advance)
-          recordPayments(invoice.patientId,invoice,payments)
+          recordPayments(invoice.patientId,[invoice],payments)
           ec.service.sync().name('idea.BillingCareServices.record#Care').parameters([invoiceId:invoice.invoiceId,care:careResult.care]).call()
           break
         }
@@ -900,7 +902,10 @@
           if (!payments) fail('Payment must be greater than zero.')
           def invoice = payload.invoiceId ? get('Invoice','invoiceId',payload.invoiceId) : null
           if (invoice && (invoice.patientId != patient.patientId || invoice.status != 'Issued')) fail('Select an issued bill belonging to this patient.')
-          target=recordPayments(patient.patientId,invoice,payments)
+          if (payload.toBalance != null && !(payload.toBalance instanceof Boolean)) fail('Choose whether to clear the pending balance.')
+          if (invoice && payload.toBalance) fail('Choose one bill or the whole pending balance.')
+          def bills=invoice ? [invoice] : payload.toBalance ? query('Invoice').condition('patientId',patient.patientId).condition('status','Issued').orderBy('issuedAt,invoiceNumber').list() : []
+          target=recordPayments(patient.patientId,bills,payments)
           break
         }
         case 'advance.apply': {

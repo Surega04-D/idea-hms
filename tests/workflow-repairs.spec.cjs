@@ -402,3 +402,36 @@ test("schedule collisions and restricted removals preserve hours, and revoked ac
   await page.clock.fastForward(31000);await refreshed;
   await expect(page.locator("#bill-form")).toHaveCount(0);
 });
+
+test("one payment clears the pending balance from the oldest bill and keeps only the extra as advance", async ({page}) => {
+  const p=await newPatient("QA balance patient"),other=await newPatient("QA other balance patient"),bills=[];
+  for(const amount of [100,150,200])bills.push(ok(await clinic.api.action("invoice.checkout",{patientId:p,lines:[{description:"QA care",quantity:1,unitPrice:amount}]})).id);
+  const untouched=ok(await clinic.api.action("invoice.checkout",{patientId:other,lines:[{description:"QA care",quantity:1,unitPrice:70}]})).id;
+  const draft=ok(await clinic.api.action("invoice.create",{patientId:p,lines:[{description:"QA draft",quantity:1,unitPrice:90}]})).id;
+  const dues=async()=>{const s=await clinic.api.state();return {due:bills.map(id=>Number(s.invoices.find(i=>i.invoiceId===id).due)),advance:Number(s.balances[p].advance),s};};
+  await openAsOwner(page,`billing/accounts/${p}`);
+  await expect(page.getByRole("button",{name:"Record advance",exact:true})).toHaveCount(0);
+  await page.getByRole("button",{name:"Collect balance",exact:true}).click();
+  await expect(page.getByRole("dialog")).toContainText("₹450.00 pending");
+  await page.getByLabel("Amount received (₹)",{exact:true}).fill("120.50");
+  await expect(page.locator("#payment-after")).toHaveText("₹329.50");
+  await page.screenshot({path:"output/qa/collect-balance.png"});
+  await page.getByLabel("Amount received (₹)",{exact:true}).fill("500");
+  await expect(page.getByText("Kept as advance",{exact:true})).toBeVisible();
+  await expect(page.locator("#payment-after")).toHaveText("₹50.00");
+  await page.getByLabel("Amount received (₹)",{exact:true}).fill("120.50");
+  await page.getByRole("button",{name:"Record payment",exact:true}).click();
+  await expect(page.locator(".bill-preview")).toContainText("₹120.50");
+  expect(await dues()).toMatchObject({due:[0,129.5,200],advance:0});
+  // Two methods in one payment, a retry with the same key, then more than is owed.
+  const split={patientId:p,toBalance:true,payments:[{amount:100,method:"Cash"},{amount:50,method:"UPI",reference:"QA"}]},key=crypto.randomUUID();
+  ok(await clinic.api.action("receipt.create",split,key));ok(await clinic.api.action("receipt.create",split,key));
+  expect(await dues()).toMatchObject({due:[0,0,179.5],advance:0});
+  ok(await clinic.api.action("receipt.create",{patientId:p,toBalance:true,amount:200,method:"Cash"}));
+  const end=await dues();expect(end).toMatchObject({due:[0,0,0],advance:20.5});
+  expect(Number(end.s.invoices.find(i=>i.invoiceId===untouched).due)).toBe(70);
+  expect(Number(end.s.invoices.find(i=>i.invoiceId===draft).paid)).toBe(0);
+  expect((await clinic.api.action("receipt.create",{patientId:p,toBalance:"yes",amount:1,method:"Cash"})).ok).not.toBe(true);
+  await page.reload();
+  await expect(page.getByRole("button",{name:"Record advance",exact:true})).toBeVisible();
+});

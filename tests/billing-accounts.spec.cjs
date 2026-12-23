@@ -443,15 +443,10 @@ test("Billing accounts keep charges, invoice dues, partial payments and advances
     ),
   ).toBe(true);
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await page
-    .getByRole("button", { name: "Record advance", exact: true })
-    .click();
-  await page.getByLabel("Amount received (₹)", { exact: true }).fill("2000");
-  await page
-    .getByRole("button", { name: "Record payment", exact: true })
-    .click();
-  await expect(page.locator(".bill-preview")).toContainText("₹2,000.00");
-  await page.getByRole("button", { name: "Close dialog", exact: true }).click();
+  // While money is owed the page offers the balance, not an advance. A deliberate advance stays possible in the service.
+  await expect(page.getByRole("button", { name: "Record advance", exact: true })).toHaveCount(0);
+  expect((await a.api.action("receipt.create", { patientId: p.id, amount: 2000, method: "Cash" })).ok).toBe(true);
+  await page.reload();
   state = await a.api.state();
   expect(Number(state.balances[p.id].advance)).toBe(2000);
   expect(Number(state.balances[p.id].due)).toBe(10000);
@@ -585,7 +580,7 @@ test("Billing accounts keep charges, invoice dues, partial payments and advances
         exact: true,
       }),
     ).toBeVisible();
-    for (const name of ["Add charges", "Create bill", "Record advance"])
+    for (const name of ["Add charges", "Create bill", "Record advance", "Record payment", "Collect balance"])
       await expect(view.getByRole("button", { name, exact: true })).toHaveCount(
         0,
       );
