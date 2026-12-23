@@ -516,7 +516,7 @@ test("saved services supply fixed invoice prices, remain clinic scoped and prese
     if (index) await page.getByRole("button", { name: "Add item", exact: true }).click();
     await page
       .getByRole("combobox", { name: "Treatment / medicine", exact: true })
-      .nth(index)
+      .last()
       .selectOption("custom");
     await page
       .getByRole("textbox", { name: "Item description", exact: true })

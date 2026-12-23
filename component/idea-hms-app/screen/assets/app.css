@@ -2222,7 +2222,6 @@ body:not(.auth-page) :is(.app-shell, .drawer) :is(strong, b) {
 .bill-line input[type="number"] { appearance: textfield; }
 .bill-line input[type="number"]::-webkit-inner-spin-button { appearance: none; margin: 0; }
 .bill-line > .btn, .bill-rx-fields > .btn { padding: 0; min-height: 40px; justify-content: center; }
-.bill-custom { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1fr) 130px; gap: 8px; margin-bottom: 6px; }
 .bill-compose [hidden], .bill-line [hidden], .payment-entry [hidden] { display: none; }
 .bill-compose-main { padding: 24px; }
 .bill-compose-summary { padding: 22px; }
@@ -2261,7 +2260,7 @@ body:not(.auth-page) :is(.app-shell, .drawer) :is(strong, b) {
 @media (max-width: 600px) {
   .bill-line.header { display: none; }
   .bill-line.item { grid-template-columns: 80px minmax(0, 1fr) 36px; margin-bottom: 18px; }
-  .bill-line.item > select { grid-column: 1 / -1; }
+  .bill-line.item > :is(select, [name=description]) { grid-column: 1 / -1; }
   .bill-compose-main, .bill-compose-summary { padding: 16px; }
 }
 .speech-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }

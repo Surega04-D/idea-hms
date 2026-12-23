@@ -561,3 +561,69 @@ test("bills and receipts print the clinic first, with a remembered A4 template",
   await expect(choice).toHaveValue("compact");
   expect(await pdf("receipt")).toBe(1);
 });
+
+test("choosing the same treatment again raises its quantity instead of adding a second line", async ({ page }) => {
+  const clinic = await tenant("same"),
+    act = async (name, payload) => ok(await clinic.api.action(name, payload));
+  const p = await act("patient.save", { name: "QA same item", phone: "9876543212", birthDate: "1990-01-01", sex: "Male" });
+  await act("clinic.save", { name: "QA same item clinic", pharmacyEnabled: "Y" });
+  const tablet = await act("medicine.save", { name: "QA same tablet", unitPrice: 10, openingStock: 50, batchNumber: "QA-SAME", expiryDate: "2099-12-31" });
+  const canal = await act("service.save", { name: "QA same root canal", unit: "procedure", unitPrice: 15000 });
+  await page.goto("/");
+  await page.getByLabel("Username", { exact: true }).fill(clinic.email);
+  await page.getByLabel("Password", { exact: true }).fill(password);
+  await submitSignIn(page);
+  await expect(page.getByRole("heading", { name: "Overview", exact: true })).toBeVisible();
+  await page.goto("/#/billing/invoices/new");
+  await page.getByRole("combobox", { name: "Patient", exact: true }).selectOption(p.id);
+  const items = page.getByRole("combobox", { name: "Treatment / medicine", exact: true }),
+    quantity = page.getByLabel("Quantity", { exact: true }),
+    rate = page.getByLabel("Unit price", { exact: true }),
+    add = page.getByRole("button", { name: "Add item", exact: true });
+  await items.selectOption(canal.id);
+  await add.click();
+  await items.nth(1).selectOption(canal.id);
+  await expect(items).toHaveCount(1);
+  await expect(quantity).toHaveValue("2");
+  await expect(page.locator("#toast")).toContainText("already on this bill");
+  await expect(page.locator("#draft-total")).toHaveText("₹30,000.00");
+  // A different rate for the same treatment is a deliberate second line.
+  await rate.fill("12000");
+  await add.click();
+  await items.nth(1).selectOption(canal.id);
+  await expect(items).toHaveCount(2);
+  await expect(page.locator("#draft-total")).toHaveText("₹39,000.00");
+  // The same medicine may be sold twice with different directions.
+  await add.click();
+  await items.nth(2).selectOption(tablet.id);
+  await add.click();
+  await items.nth(3).selectOption(tablet.id);
+  await expect(items).toHaveCount(4);
+  await expect(page.locator(".bill-rx-row")).toHaveCount(2);
+  // "Other item" is typed in the same row, where the list was.
+  await add.click();
+  const listBox = await items.nth(4).boundingBox();
+  await items.nth(4).selectOption("custom");
+  const name = page.getByRole("textbox", { name: "Item description", exact: true });
+  await expect(name).toHaveCount(1);
+  await expect(name).toBeFocused();
+  const nameBox = await name.boundingBox(),
+    rateBox = await rate.nth(4).boundingBox();
+  expect(Math.abs(nameBox.x - listBox.x)).toBeLessThan(2);
+  expect(Math.abs(nameBox.y - rateBox.y)).toBeLessThan(2);
+  await expect(page.getByRole("textbox", { name: "Unit", exact: true })).toHaveCount(0);
+  await name.fill("QA typed consultation");
+  await rate.nth(4).fill("500");
+  await page.screenshot({ path: "output/qa/other-item.png" });
+  await page.setViewportSize({ width: 360, height: 760 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await name.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: "output/qa/other-item-phone.png", animations: "disabled" });
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await expect(page.locator("#draft-total")).toHaveText("₹39,520.00");
+  await page.getByRole("button", { name: "Save bill", exact: true }).click();
+  await expect(page.locator(".invoice-detail-page .print-total")).toContainText("₹39,520.00");
+  const lines = (await clinic.api.state()).lines.map((l) => [Number(l.quantity), Number(l.unitPrice)]);
+  expect(lines).toHaveLength(5);
+  expect(lines).toEqual(expect.arrayContaining([[2, 12000], [1, 15000], [1, 10], [1, 500]]));
+});
