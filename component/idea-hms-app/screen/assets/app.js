@@ -775,7 +775,7 @@ function billingPage(section = "invoices", id = "", tab = "charges") {
   }
   const list = accountPatients();
   layout(
-    `${heading("Accounts", "A running billing account for every patient.", canManage("billing") ? button("Record advance", "advance-new", "", "", "plus") + button("Create bill", "invoice-new", "", "primary", "plus") : "")}<div class="stats">${stat("Available advances", money(totals.advance), "Patient credit for future bills", "patients")}${stat("Total billed", money(totals.billed), "Active issued invoices", "billing")}${stat("Collected", money(totals.received), "Net payments including advances", "rupee")}${stat("Pending balance", money(totals.due), "Unpaid amounts on issued bills", "rupee", totals.due > 0)}</div><section class="card billing-accounts"><div class="toolbar"><div class="search-input">${icon("search", 15)}<input id="account-search" type="search" value="${esc(accountQuery)}" placeholder="Search patient name, phone or ID" aria-label="Search accounts"></div><span class="spacer"></span>${select(
+    `${heading("Accounts", "A running billing account for every patient.", canManage("billing") ? button("Record payment", "advance-new", "", "", "plus") + button("Create bill", "invoice-new", "", "primary", "plus") : "")}<div class="stats">${stat("Available advances", money(totals.advance), "Patient credit for future bills", "patients")}${stat("Total billed", money(totals.billed), "Active issued invoices", "billing")}${stat("Collected", money(totals.received), "Net payments including advances", "rupee")}${stat("Pending balance", money(totals.due), "Unpaid amounts on issued bills", "rupee", totals.due > 0)}</div><section class="card billing-accounts"><div class="toolbar"><div class="search-input">${icon("search", 15)}<input id="account-search" type="search" value="${esc(accountQuery)}" placeholder="Search patient name, phone or ID" aria-label="Search accounts"></div><span class="spacer"></span>${select(
       "Account filter",
       "accountFilter",
       [
@@ -864,7 +864,7 @@ function accountPage(id) {
     )
     .sort((a, b) => a.n.date.localeCompare(b.n.date))[0]?.invoice;
   layout(
-    `<div class="breadcrumb"><a href="#/billing/accounts">Accounts</a>${icon("chevron", 11)}<span>${esc(p.name)}</span></div>${heading(`${p.name} · Account`, `${p.mrn} · ${p.phone}`, canManage("billing") ? button("Record advance", "advance-new", id, "", "plus") + button("Create bill", "invoice-new", id, "primary", "plus") : "")}<div class="stats account-summary">${stat("Total billed", money(b.billed), "Issued bills only", "billing")}${stat("Collected", money(b.received), "Payments less refunds", "check")}${stat("Pending balance", money(b.due), "Still owed on issued bills", "rupee", Number(b.due) > 0)}${stat("Advance available", money(b.advance), "Available for the next bill", "patients")}</div>${nextBill ? nextAppointmentSummary(nextBill) : ""}${Number(b.billable) > 0 ? `<div class="info-box mb">${money(b.billable)} of saved items can be included when you choose Create bill.</div>` : ""}<section class="card mb"><div class="card-head"><h2>Patient bills</h2>${pill(accountStatus(b))}</div>${invoiceTable(bills, false)}<div class="table-footer">Drafts and cancelled bills do not add to the pending balance.</div></section><section class="card"><div class="card-head"><h2>Payments & receipts</h2>${owner() && Number(b.advance) > 0 ? button("Refund advance", "refund", id, "small") : ""}</div>${paymentsTable(id)}</section><div class="row mt"><a class="text-btn" href="#/patients/${id}/billing">Open patient workspace ${icon("chevron", 12)}</a></div>`,
+    `<div class="breadcrumb"><a href="#/billing/accounts">Accounts</a>${icon("chevron", 11)}<span>${esc(p.name)}</span></div>${heading(`${p.name} · Account`, `${p.mrn} · ${p.phone}`, canManage("billing") ? (Number(b.due) > 0 ? button("Create bill", "invoice-new", id, "", "plus") + button("Collect balance", "advance-new", id, "primary", "rupee") : button("Record advance", "advance-new", id, "", "plus") + button("Create bill", "invoice-new", id, "primary", "plus")) : "")}<div class="stats account-summary">${stat("Total billed", money(b.billed), "Issued bills only", "billing")}${stat("Collected", money(b.received), "Payments less refunds", "check")}${stat("Pending balance", money(b.due), "Still owed on issued bills", "rupee", Number(b.due) > 0)}${stat("Advance available", money(b.advance), "Available for the next bill", "patients")}</div>${nextBill ? nextAppointmentSummary(nextBill) : ""}${Number(b.billable) > 0 ? `<div class="info-box mb">${money(b.billable)} of saved items can be included when you choose Create bill.</div>` : ""}<section class="card mb"><div class="card-head"><h2>Patient bills</h2>${pill(accountStatus(b))}</div>${invoiceTable(bills, false)}<div class="table-footer">Drafts and cancelled bills do not add to the pending balance.</div></section><section class="card"><div class="card-head"><h2>Payments & receipts</h2>${owner() && Number(b.advance) > 0 ? button("Refund advance", "refund", id, "small") : ""}</div>${paymentsTable(id)}</section><div class="row mt"><a class="text-btn" href="#/patients/${id}/billing">Open patient workspace ${icon("chevron", 12)}</a></div>`,
     "billing",
   );
 }
@@ -921,7 +921,7 @@ function patientPage(id, tab = "profile") {
   else if (tab === "history")
     body = patientCareHistory(id, visits);
   else if (tab === "billing")
-    body = `<section class="card mb"><div class="card-head"><h2>Patient bills</h2><div class="row"><a class="btn small" href="#/billing/accounts/${id}">Open account</a>${canManage("billing") ? button("Create bill", "invoice-new", id, "small primary", "plus") : ""}</div></div>${invoiceTable(bills, false)}</section><section class="card"><div class="card-head"><h2>Receipts & refunds</h2><div class="row">${owner() && Number(b.advance) > 0 ? button("Refund advance", "refund", id, "small") : ""}${canManage("billing") ? button("Record advance", "advance-new", id, "small", "plus") : ""}</div></div><div class="card-body">${ledger(id)}</div></section>`;
+    body = `<section class="card mb"><div class="card-head"><h2>Patient bills</h2><div class="row"><a class="btn small" href="#/billing/accounts/${id}">Open account</a>${canManage("billing") && Number(b.due) > 0 ? button("Collect balance", "advance-new", id, "small") : ""}${canManage("billing") ? button("Create bill", "invoice-new", id, "small primary", "plus") : ""}</div></div>${invoiceTable(bills, false)}</section><section class="card"><div class="card-head"><h2>Receipts & refunds</h2><div class="row">${owner() && Number(b.advance) > 0 ? button("Refund advance", "refund", id, "small") : ""}${canManage("billing") ? button("Record advance", "advance-new", id, "small", "plus") : ""}</div></div><div class="card-body">${ledger(id)}</div></section>`;
   layout(
     `<div class="breadcrumb"><a href="#/patients">Patients</a>${icon("chevron", 11)}<span>${esc(p.name)}</span></div><section class="patient-hero">${avatar(p.name, "large")}<div><h1>${esc(p.name)}</h1><div class="meta"><span>${esc(age(p.birthDate))}, ${esc(p.sex)}</span><span>${esc(p.mrn)}</span><span>${esc(p.phone)}</span></div></div><div class="actions">${canManage("billing") ? button("Create bill", "invoice-new", id, "", "billing") : ""}${canManage("appointments") ? button("Book appointment", "book", id, "primary", "plus") : ""}</div></section>${canBilling() ? `<div class="patient-summary"><div><div class="summary-label">Amount due</div><div class="summary-value">${money(b.due)}</div></div><div><div class="summary-label">Advance available</div><div class="summary-value">${money(b.advance)}</div></div><div><div class="summary-label">Total billed</div><div class="summary-value">${money(b.billed)}</div></div><div><div class="summary-label">Net payments</div><div class="summary-value">${money(b.received)}</div></div><div class="status-note">${Number(b.due) > 0 ? "An outstanding balance is carried forward." : Number(b.billable) > 0 ? "Unbilled charges are waiting in the patient account." : "The patient account is up to date."}</div></div>` : ""}<div class="tabs" role="tablist">${tabs.map(([t, l]) => `<a role="tab" aria-selected="${t === tab}" href="#/patients/${id}/${t}" class="tab ${t === tab ? "active" : ""}">${l}</a>`).join("")}</div>${body}`,
     "patients",
@@ -1418,14 +1418,16 @@ function readPayments(scope) {
   }));
 }
 function updatePaymentTotal() {
-  const output = $("#payment-total");
-  if (output)
-    output.textContent = money(
-      readPayments($("#drawer-form")).reduce(
-        (sum, row) => sum + Math.max(0, Number(row.amount) || 0),
-        0,
-      ),
-    );
+  const output = $("#payment-total"),
+    after = $("#payment-after");
+  if (!output) return;
+  const paise = (value) => Math.round(Math.max(0, Number(value) || 0) * 100);
+  const total = readPayments($("#drawer-form")).reduce((sum, row) => sum + paise(row.amount), 0);
+  output.textContent = money(total / 100);
+  if (!after) return;
+  const left = paise(after.dataset.due) - total;
+  after.previousElementSibling.textContent = left < 0 ? "Kept as advance" : "Still pending after this";
+  after.textContent = money(Math.abs(left) / 100);
 }
 function plannedPayments(invoice) {
   if (!invoice.draftPaymentsJson) return [];
@@ -2051,12 +2053,15 @@ function paymentForm(invoiceId = "", patientId = "") {
           "Ask a staff member with patient management access to register the patient first.",
         );
   }
+  const due = id ? Number(balance(id).due) : 0;
   drawer(
-    inv ? "Collect payment" : "Record patient advance",
+    inv ? "Collect payment" : due > 0 ? "Collect balance" : id ? "Record patient advance" : "Record payment",
     inv
       ? `${patient(id).name} · ${inv.invoiceNumber} · ${money(inv.due)} due`
-      : "Record money received before a bill, or a credit to the patient ledger.",
-    `<div class="form-stack">${id ? `<div class="info-box">Patient: <strong>${esc(patient(id).name)}</strong> · ${esc(patient(id).mrn)}</div>` : patientSelect()}${paymentEditor([{ amount: inv ? Number(inv.due) : "", method: "Cash", reference: "" }], "Amount received (₹)")}<div class="ledger-balance between"><span>Total received</span><strong id="payment-total">${money(inv ? inv.due : 0)}</strong></div><div class="info-box">${inv ? "Payments are applied to this bill. Any excess remains as patient advance." : "The payment remains as advance until it is applied to a bill."}</div></div>`,
+      : due > 0
+        ? `${patient(id).name} · ${money(due)} pending`
+        : "Money received from a patient, with or without a bill.",
+    `<div class="form-stack">${id ? `<div class="info-box">Patient: <strong>${esc(patient(id).name)}</strong> · ${esc(patient(id).mrn)}</div>` : patientSelect()}${paymentEditor([{ amount: inv ? Number(inv.due) : "", method: "Cash", reference: "" }], "Amount received (₹)")}<div class="ledger-balance between"><span>Total received</span><strong id="payment-total">${money(inv ? inv.due : 0)}</strong></div>${!inv && due > 0 ? `<div class="between"><span>Still pending after this</span><strong id="payment-after" data-due="${due}">${money(due)}</strong></div>` : ""}<div class="info-box">${inv ? "Payments are applied to this bill. Any excess remains as patient advance." : due > 0 ? "Enter any amount. The oldest unpaid bills are cleared first, and any extra is kept as advance." : id ? "The payment remains as advance until it is applied to a bill." : "Any pending balance is cleared first, oldest bill first. The rest is kept as advance."}</div></div>`,
     "Record payment",
     async (data, key) => {
       const out = await mutate(
@@ -2064,7 +2069,7 @@ function paymentForm(invoiceId = "", patientId = "") {
         {
           payments: readPayments($("#drawer-form")),
           patientId: id || data.patientId,
-          ...(inv ? { invoiceId: inv.invoiceId } : {}),
+          ...(inv ? { invoiceId: inv.invoiceId } : { toBalance: true }),
         },
         key,
       );

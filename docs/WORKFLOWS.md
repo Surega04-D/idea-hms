@@ -82,7 +82,9 @@ Collect payment on an issued bill. Enter the amount, Cash/UPI/Card/Bank transfer
 
 Example: issue a ₹1,000 bill and record ₹600. The bill becomes Part-paid and ₹400 stays due. Record another ₹400 to clear it. Partial payment does not close the patient's ongoing ledger.
 
-Overpayments and Record advance create available patient credit. Choose Apply advance on another issued bill to use it. Dues and advances are shown separately: an unapplied advance does not silently pay a bill.
+When a patient pays toward the whole pending balance, open their account and choose Collect balance. Enter any amount: the oldest unpaid bills are cleared first and any extra becomes advance. Collect payment on a row still pays that one bill. Record payment on Accounts works the same way for the patient you pick.
+
+Overpayments, and Record advance when nothing is owed, create available patient credit. Choose Apply advance on another issued bill to use it. Dues and advances are shown separately: an unapplied advance does not silently pay a bill.
 
 Paid, Part-paid and Unpaid are calculated from receipt allocations, never manually selected. Totals and balances are calculated server-side using decimal amounts. Duplicate submissions with the same request key do not create a second payment.
 
