@@ -189,6 +189,7 @@ test("an unfinished bill can be resumed or explicitly discarded after navigation
   const p=await newPatient("QA unsaved bill patient");
   await openAsOwner(page,"billing/invoices/new");
   await page.getByLabel("Patient",{exact:true}).selectOption(p);
+  await page.getByLabel("Treatment / medicine",{exact:true}).selectOption("custom");
   await page.getByLabel("Item description",{exact:true}).fill("QA unfinished item");
   await page.getByLabel("Unit price",{exact:true}).fill("123.45");
   await page.getByLabel("Amount received now (₹)",{exact:true}).fill("20");
@@ -212,6 +213,7 @@ test("background refresh retains bill focus, selection and entered values", asyn
   const p=await newPatient("QA typing patient");
   await openAsOwner(page,"billing/invoices/new");
   await page.getByLabel("Patient",{exact:true}).selectOption(p);
+  await page.getByLabel("Treatment / medicine",{exact:true}).selectOption("custom");
   const input=page.getByLabel("Item description",{exact:true});
   await input.fill("QA typing item");await input.focus();
   await input.evaluate(el=>{el.setSelectionRange(3,8);window.__billInput=el});

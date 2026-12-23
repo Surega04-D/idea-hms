@@ -1535,14 +1535,6 @@ tbody tr:hover {
     max-width: 370px;
     width: 100%;
   }
-  .bill-line {
-    grid-template-columns: minmax(90px, 1fr) 50px 80px 28px;
-    gap: 5px;
-  }
-  .bill-line input {
-    font-size: 12px;
-    padding: 8px;
-  }
   .bill-preview {
     padding: 20px;
   }
@@ -1749,17 +1741,6 @@ idea-loader svg {
   max-width: 460px;
   overflow-wrap: anywhere;
 }
-.bill-line .bill-service {
-  grid-column: 1 / -1;
-  display: grid;
-  gap: 6px;
-  font-size: 12px;
-  color: var(--muted);
-}
-.bill-service select {
-  width: 100%;
-  min-width: 0;
-}
 .bill-line input[readonly] {
   background: #f3f7fa;
   color: #40596b;
@@ -1768,17 +1749,6 @@ idea-loader svg {
   .catalogue-card .card-head {
     flex-wrap: wrap;
     gap: 12px;
-  }
-  .bill-line .bill-service {
-    grid-column: 1 / -1;
-  }
-}
-.bill-line {
-  grid-template-columns: minmax(110px, 1fr) 65px 80px 100px 32px;
-}
-@media (max-width: 760px) {
-  .bill-line {
-    grid-template-columns: minmax(70px, 1fr) 42px 56px 70px 24px;
   }
 }
 
@@ -1967,26 +1937,7 @@ body:not(.auth-page) .table-footer {
     flex-wrap: wrap;
   }
 }
-.bill-field {
-  min-width: 0;
-}
-.bill-field > span {
-  display: none;
-}
 @media (max-width: 600px) {
-  .bill-line.header {
-    display: none;
-  }
-  .bill-line.item {
-    grid-template-columns: repeat(3, minmax(0, 1fr)) 32px;
-    align-items: end;
-  }
-  .bill-field.bill-description {
-    grid-column: 1 / -1;
-  }
-  .bill-field > span {
-    display: block;
-  }
 }
 @media (max-width: 380px) {
   .stats {
@@ -2079,26 +2030,6 @@ body:not(.auth-page) :is(.app-shell, .drawer) :is(strong, b) {
   height: 18px;
   flex: 0 0 18px;
 }
-.bill-compose-footer {
-  grid-column: 1 / -1;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  position: sticky;
-  bottom: 12px;
-  z-index: 5;
-  border: 1px solid var(--line);
-  background: #fff;
-  border-radius: var(--radius);
-  padding: 16px 20px;
-  box-shadow: 0 4px 18px #142b3f0a;
-}
-.bill-compose .bill-line.item + .bill-line.item {
-  border-top: 1px solid var(--line);
-  padding-top: 16px;
-  margin-top: 16px;
-}
 .invoice-detail-page {
   max-width: 1100px;
   margin-inline: auto;
@@ -2110,28 +2041,10 @@ body:not(.auth-page) :is(.app-shell, .drawer) :is(strong, b) {
   .bill-compose-summary {
     position: static;
   }
-  .bill-compose-footer {
-    align-items: flex-start;
-    flex-wrap: wrap;
-  }
 }
 @media (max-width: 1050px) {
   .navigation-menu span {
     display: none;
-  }
-}
-@media (max-width: 600px) {
-  .bill-compose-footer {
-    position: static;
-  }
-  .bill-compose-footer > .row {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    width: 100%;
-  }
-  .bill-compose-footer .btn.primary {
-    grid-column: 1 / -1;
-    order: -1;
   }
 }
 @media print {
@@ -2148,12 +2061,6 @@ body:not(.auth-page) :is(.app-shell, .drawer) :is(strong, b) {
 }
 #bill-error:empty {
   display: none;
-}
-.bill-compose .bill-line.header {
-  display: none;
-}
-.bill-compose .bill-field > span {
-  display: block;
 }
 .payment-editor,
 .payment-list {
@@ -2317,32 +2224,65 @@ body:not(.auth-page) :is(.app-shell, .drawer) :is(strong, b) {
 
 .patient-care-history .care-timeline{padding:18px}.patient-care-history .visit-card{box-shadow:none}.bill-only-care{margin:18px}.bill-prescription .prescription-print table{width:100%}.bill-prescription .prescription-print{margin-top:0}.patient-care-history .card-head p{margin-top:5px}
 
-.bill-treatment-care{grid-column:1/-1;display:grid;grid-template-columns:minmax(110px,180px) minmax(0,1fr);gap:12px;padding-top:12px;border-top:1px solid var(--line)}
-.bill-treatment-care[hidden],.bill-saved-prescription[hidden]{display:none}
-.bill-rx-fields{display:grid;grid-template-columns:minmax(0,1fr) 90px auto;gap:12px;align-items:end}
-.bill-rx-directions{display:grid;grid-template-columns:1fr 1fr;gap:12px}
-.bill-rx-row label{min-width:0}.bill-rx-row{margin:0}.bill-rx-supply:empty{display:none}
+.bill-saved-prescription[hidden]{display:none}
+.bill-rx-supply:empty{display:none}
 .bill-saved-prescription summary{cursor:pointer;color:var(--muted);font-size:13px;margin-bottom:10px}
-@media(max-width:600px){.bill-treatment-care{grid-template-columns:1fr}.bill-rx-fields{grid-template-columns:minmax(0,1fr) 75px}.bill-rx-fields>label:first-child{grid-column:1/-1}.bill-rx-fields>.btn{justify-self:end}.bill-rx-row{padding:12px}.bill-rx-directions{grid-template-columns:1fr}}
 
 .care-history-tabs{display:flex;flex-wrap:wrap;gap:6px;padding:0 20px;border-bottom:1px solid var(--line)}
 .care-history-tabs .tab{background:transparent;border:0;border-bottom:3px solid transparent;cursor:pointer;font:inherit;padding:14px 12px}
 .care-history-tabs .tab.active{border-bottom-color:var(--brand-strong);color:var(--brand-strong)}
 
 .patient-care-history [role="tabpanel"][hidden]{display:none}
-/* Bill items: one clear row for the item, then a separate care section. */
-@media (min-width: 601px) {
-  .bill-compose .bill-line.item { grid-template-columns: minmax(130px, 1fr) 84px 112px 116px 40px; gap: 16px 12px; align-items: end; }
-}
-.bill-compose .bill-line.item > [data-action="line-remove"] { min-height: 40px; padding-inline: 0; justify-content: center; }
-.bill-compose .bill-line.item + .bill-line.item { padding-top: 24px; margin-top: 24px; }
-.bill-treatment-care { grid-template-columns: minmax(150px, 220px) minmax(0, 1fr); gap: 12px 16px; align-items: start; margin-top: 4px; padding: 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); }
-.bill-treatment-care textarea { min-height: 104px; }
+/* Create bill: compact items first, optional parts closed until needed. */
+.bill-line { grid-template-columns: minmax(0, 1fr) 80px 120px 36px; gap: 8px; align-items: center; }
+.bill-line.header { font-size: 13px; color: var(--muted); margin-bottom: 6px; }
+.bill-line.item { margin-bottom: 8px; }
+.bill-line > :is(input, select) { width: 100%; min-width: 0; }
+.bill-line input[type="number"] { appearance: textfield; }
+.bill-line input[type="number"]::-webkit-inner-spin-button { appearance: none; margin: 0; }
+.bill-line > .btn, .bill-rx-fields > .btn { padding: 0; min-height: 40px; justify-content: center; }
+.bill-custom { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1fr) 130px; gap: 8px; margin-bottom: 6px; }
+.bill-compose [hidden], .bill-line [hidden], .payment-entry [hidden] { display: none; }
+.bill-compose-main { padding: 24px; }
+.bill-compose-summary { padding: 22px; }
+.bill-patient > p { margin-top: 8px; }
+.bill-sections > * { border-top: 1px solid var(--line); }
+.bill-section > summary, .bill-section-head { display: flex; align-items: center; gap: 10px; min-height: 54px; }
+.bill-section > summary { cursor: pointer; list-style: none; }
+.bill-section > summary::-webkit-details-marker { display: none; }
+.bill-section h2 { font-size: 15px; font-weight: 500; margin: 0; }
+.bill-section > summary::after { content: "+ Add"; margin-left: auto; }
+.bill-section[open] > summary::after { content: "Hide"; }
+.bill-section:not([open]) > summary:has(.bill-section-tag:not(:empty))::after { content: "Show"; }
+.bill-section > summary::after, .bill-section-toggle { color: var(--brand-strong); font-size: 14px; font-weight: 600; }
+.bill-section-tag:not(:empty) { font-size: 12px; color: var(--brand-strong); background: var(--bg); border: 1px solid var(--line); border-radius: 20px; padding: 2px 9px; }
+.bill-section-toggle { position: relative; margin-left: auto; padding: 8px 0; }
+.bill-section-toggle input { position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0; margin: 0; opacity: 0; cursor: pointer; }
+.bill-section-toggle:focus-within { outline: 2px solid var(--brand-strong); outline-offset: 2px; border-radius: 4px; }
+.bill-section-body { background: var(--bg); border-radius: 10px; padding: 16px; margin-bottom: 18px; }
+.bill-clinician { padding: 14px 0; }
+.bill-treatment-care { display: grid; gap: 12px; }
+.bill-treatment-care textarea { min-height: 88px; }
+#bill-rx-rows { display: grid; gap: 14px; }
+.bill-rx-row { display: grid; gap: 8px; }
+.bill-rx-row + .bill-rx-row { border-top: 1px solid var(--line); padding-top: 14px; }
+.bill-rx-fields { display: grid; grid-template-columns: minmax(0, 1fr) 80px 36px; gap: 8px; align-items: center; }
+.bill-rx-directions { display: flex; flex-wrap: wrap; gap: 8px; }
+.bill-rx-directions > * { flex: 1 1 150px; width: auto; min-width: 0; }
+.bill-rx-row textarea { min-height: 42px; }
+.bill-rx-row input[readonly] { background: #eef3f7; }
+.bill-grand-total { display: grid; gap: 4px; }
+.bill-grand-total strong { font-size: 30px; line-height: 1.15; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.bill-compose-summary .payment-entry:only-child { border: 0; padding: 0; }
+.bill-actions { display: grid; grid-template-columns: 1fr auto; gap: 8px; }
+.bill-actions .btn { justify-content: center; }
+.bill-actions .btn.primary { grid-column: 1 / -1; order: -1; min-height: 46px; }
 @media (max-width: 600px) {
-  .bill-compose .bill-line.item { gap: 14px 8px; }
-  .bill-treatment-care { grid-template-columns: minmax(0, 1fr); }
+  .bill-line.header { display: none; }
+  .bill-line.item { grid-template-columns: 80px minmax(0, 1fr) 36px; margin-bottom: 18px; }
+  .bill-line.item > select { grid-column: 1 / -1; }
+  .bill-compose-main, .bill-compose-summary { padding: 16px; }
 }
-
 .speech-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
 .bill-treatment-care .speech-row { grid-column: -2 / -1; }
 .speech-row :is(button, select) { min-height: 36px; }
@@ -2351,3 +2291,4 @@ body:not(.auth-page) :is(.app-shell, .drawer) :is(strong, b) {
 .speech-row [role="status"] { flex: 1 1 200px; }
 .speech-row [role="status"]:empty { display: none; }
 @media print { .speech-row { display: none; } }
+.bill-compose-summary .checkout-due { border-top: 0; padding-top: 0; }

@@ -315,6 +315,9 @@ test("billing can note, book or reuse the next appointment atomically", async ({
     .getByRole("combobox", { name: "Patient", exact: true })
     .selectOption(p);
   await page
+    .getByLabel("Treatment / medicine", { exact: true })
+    .selectOption("custom");
+  await page
     .getByLabel("Item description", { exact: true })
     .fill("QA follow-up treatment");
   await page.getByLabel("Unit price", { exact: true }).fill("1000");
@@ -395,6 +398,9 @@ test("billing can note, book or reuse the next appointment atomically", async ({
   // Existing booking selection and date-only notes are usable from the same form.
   await page.getByRole("button", { name: "Create bill", exact: true }).click();
   await page
+    .getByLabel("Treatment / medicine", { exact: true })
+    .selectOption("custom");
+  await page
     .getByLabel("Item description", { exact: true })
     .fill("QA booked follow-up reuse");
   await page.getByLabel("Unit price", { exact: true }).fill("100");
@@ -410,6 +416,9 @@ test("billing can note, book or reuse the next appointment atomically", async ({
   expect((await a.api.state()).appointments).toHaveLength(3);
   await page.getByRole("link", { name: "Open account", exact: true }).click();
   await page.getByRole("button", { name: "Create bill", exact: true }).click();
+  await page
+    .getByLabel("Treatment / medicine", { exact: true })
+    .selectOption("custom");
   await page
     .getByLabel("Item description", { exact: true })
     .fill("QA date-only follow-up");

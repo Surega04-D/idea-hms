@@ -60,6 +60,7 @@
       def careRecords=(clinical || billing) ? rows('BillCareRecord') : []
       def invoices = billing ? billingRecords : []
       invoices.each { it.hasCareRecord=careRecords.any { r -> r.invoiceId==it.invoiceId } }
+      if(!clinical)invoices.each { it.remove('careDraftJson') }
       invoices.each { inv ->
         inv.draftVersion=(inv.draftVersion ?: 1) as int
         def note
@@ -780,7 +781,7 @@
           boolean hasNotes=(payload.lines instanceof List && payload.lines.any { it instanceof Map && (it.tooth || it.workDone) }) || oldLines.any { it.tooth || it.workDone }
           if(existing && existing.patientId!=patient.patientId && (existing.careDraftJson || hasNotes)){
             if(!member.permissions.contains('clinical.manage'))fail('A clinician must remove the care details before changing this patient.')
-            if(!payload.containsKey('care') || payload.care.medications || (payload.lines ?: []).any { it.tooth || it.workDone })fail("Clear the previous patient's treatment notes and prescription before changing patients.")
+            if(!payload.containsKey('care') || payload.care.medications || payload.care.note || payload.care.site || (payload.lines ?: []).any { it.tooth || it.workDone })fail("Clear the previous patient's treatment notes and prescription before changing patients.")
           }
           if(role=='DOCTOR' && existing?.careDraftJson && (payload.containsKey('care') || (payload.lines ?: []).any { it instanceof Map && (it.containsKey('tooth') || it.containsKey('workDone')) }) && new groovy.json.JsonSlurper().parseText(existing.careDraftJson).doctorUserId!=ec.user.userId)fail('Only the treating doctor can change these care details.')
           def careResult=ec.service.sync().name('idea.BillingCareServices.prepare#Draft').parameters([provided:payload.containsKey('care') || (!existing?.careDraftJson && hasNotes),input:payload.care ?: [:],existingJson:existing?.patientId==patient.patientId ? existing?.careDraftJson : null,hasNotes:hasNotes]).call()
@@ -802,7 +803,7 @@
           } else { validated=validateLines(payload.lines,snapshots,source.rows ?: []) }
           if(editing && !member.permissions.contains('clinical.manage') && oldLines.any { old -> (old.tooth || old.workDone) && !((payload.lines ?: []).any { it.invoiceLineId==old.invoiceLineId }) })fail('A clinician must review removal of a treatment with care notes.')
           boolean clinicalNotes=validated.any { it.catalogueType!='medicine' && !it.sourceRowId && (it.tooth || it.workDone) }
-          if(!clinicalNotes && !care?.medications)care=null
+          if(!clinicalNotes && !care?.medications && !care?.note && !care?.site)care=null
           if(clinicalNotes && !care)fail('A clinician must review these treatment notes.')
           validateBillSupply(validated,source ?: [:])
           if(clinic.pharmacyEnabled=='N' && validated.any { it.catalogueType=='medicine' })fail('Medicine charges are disabled for external prescriptions.')

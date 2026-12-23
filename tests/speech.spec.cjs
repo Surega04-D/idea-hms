@@ -199,6 +199,7 @@ test("dictated words are added to care notes and never to medicines", async ({ p
   await submitSignIn(page);
   await expect(page.locator(".sidebar")).toBeVisible();
   await page.goto("/#/billing/invoices/new");
+  await page.locator('[data-section="note"] > summary').click();
   const note = page.getByLabel("Care notes", { exact: true }).first();
   await note.fill("Seen today.");
   const row = page.locator(".speech-row").first();
@@ -244,6 +245,7 @@ test("words appear at pauses while the clinician is still speaking", async ({ pa
     await route.fulfill({ json: { ok: true, text: `part${languages.length}`, language: "ta" } });
   });
   await page.goto("/#/billing/invoices/new");
+  await page.locator('[data-section="note"] > summary').click();
   const note = page.getByLabel("Care notes", { exact: true }).first();
   const button = page.locator(".speech-row").first().getByRole("button");
   await button.click();

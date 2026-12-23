@@ -329,6 +329,9 @@ test("one full-page bill save issues the invoice and payment; Billing has only I
     .getByRole("combobox", { name: "Patient", exact: true })
     .selectOption(p.id);
   await page
+    .getByRole("combobox", { name: "Treatment / medicine", exact: true })
+    .selectOption("custom");
+  await page
     .getByRole("textbox", { name: "Item description", exact: true })
     .fill("QA unpaid bill");
   await page
