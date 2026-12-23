@@ -18,6 +18,7 @@
         def medicines=data.medications ?: []
         if(!(medicines instanceof List) || medicines.size()>30)fail('Use up to 30 prescription medicines.')
         def text={ row,key,max -> def raw=row[key];if(raw!=null && !(raw instanceof String))fail('Check the '+key+' field.');String value=(raw ?: '').trim();if(value.length()>max)fail('Keep '+key+' within '+max+' characters.');value }
+        String note=text(data,'note',5000), site=text(data,'site',30)
         def ids=[]
         def normalized=medicines.collect { m ->
           if(!(m instanceof Map))fail('Check the prescription medicines.')
@@ -35,12 +36,13 @@
           if(!(mealTiming in ['', 'Before food','After food','With food']))fail('Choose before food, after food, with food or leave food timing blank.')
           [rowId:rowId,serviceId:service?.serviceId,medicineName:name,unit:service?.unit ?: (text(m,'unit',30) ?: 'item'),quantity:quantity,mealTiming:mealTiming,asNeededFor:text(m,'asNeededFor',200),strength:text(m,'strength',200),dose:text(m,'dose',200),frequency:text(m,'frequency',200),duration:text(m,'duration',200),instructions:text(m,'instructions',1000)]
         }
-        if(normalized || hasNotes){
+        if(normalized || hasNotes || note || site){
           String doctorId=data.doctorUserId ?: (access.role in ['OWNER','DOCTOR'] ? ec.user.userId : null)
+          if(!doctorId)fail('Choose the clinician for these care details.')
           def doctor=get('Membership','userId',doctorId)
           if(doctor.active!='Y' || !(doctor.role in ['OWNER','DOCTOR']))fail('Choose an active clinician for these care details.')
           if(access.role=='DOCTOR' && doctorId!=ec.user.userId)fail('Only the treating doctor can enter these care details.')
-          care=[doctorUserId:doctorId,recordedByUserId:ec.user.userId,medications:normalized]
+          care=[doctorUserId:doctorId,recordedByUserId:ec.user.userId,note:note ?: null,site:site ?: null,medications:normalized]
         }
       }else if(existingJson){care=new groovy.json.JsonSlurper().parseText(existingJson)}
       source=[:]
@@ -65,11 +67,17 @@
       if(existing){if(existing.organizationPartyId!=org)fail('Care record not found in your clinic.');return}
       def lines=find('InvoiceLine').condition('invoiceId',invoiceId).list()
       def notes=lines.findAll { it.catalogueType!='medicine' && !it.sourceRowId && (it.tooth || it.workDone) }
-      if(!notes && !care?.medications)return
+      if(!notes && !care?.medications && !care?.note && !care?.site)return
       if(!care?.doctorUserId || !care?.recordedByUserId)fail('A clinician must review these care details before the bill is issued.')
       def patient=find('Patient').condition('patientId',invoice.patientId).one()
       if(!patient || patient.organizationPartyId!=org)fail('Patient not found in your clinic.')
       def treatments=lines.findAll { it.catalogueType!='medicine' && !it.sourceRowId }.collect { [name:it.description,quantity:it.quantity,unit:it.unit,tooth:it.tooth,workDone:it.workDone,recordedWork:(it.tooth || it.workDone) ? true : false] }
+      // One note covers the whole bill. Keep it with the first treatment, or on its own when only medicines were billed.
+      if(care.note || care.site){
+        def target=treatments.find { !it.recordedWork }
+        if(!target){target=[name:'Care note',quantity:1,unit:'item'];treatments.add(target)}
+        target.putAll([tooth:care.site,workDone:care.note,recordedWork:true])
+      }
       def record=[invoiceId:invoiceId,organizationPartyId:org,patientId:invoice.patientId,doctorUserId:care.doctorUserId,recordedByUserId:care.recordedByUserId,recordedAt:invoice.issuedAt,treatmentsJson:groovy.json.JsonOutput.toJson(treatments),medicationsJson:groovy.json.JsonOutput.toJson(care.medications ?: []),healthSnapshotJson:patient.healthHistoryJson]
       ec.entity.makeValue('idea.hms.BillCareRecord').setAll(record).create()
       def today=java.sql.Date.valueOf(ec.user.nowTimestamp.toLocalDateTime().toLocalDate())

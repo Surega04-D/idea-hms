@@ -275,10 +275,10 @@ test("saved services supply fixed invoice prices, remain clinic scoped and prese
     .getByRole("combobox", { name: "Treatment / medicine", exact: true })
     .selectOption(service.serviceId);
   await expect(
-    page.getByRole("textbox", { name: "Item description", exact: true }),
+    page.getByLabel("Item description", { exact: true }),
   ).toHaveValue("Root canal treatment");
   await expect(
-    page.getByRole("textbox", { name: "Item description", exact: true }),
+    page.getByLabel("Item description", { exact: true }),
   ).toHaveAttribute("readonly", "");
   await expect(
     page.getByRole("spinbutton", { name: "Unit price", exact: true }),
@@ -287,10 +287,10 @@ test("saved services supply fixed invoice prices, remain clinic scoped and prese
     page.getByRole("spinbutton", { name: "Unit price", exact: true }),
   ).toBeEditable();
   await expect(
-    page.getByRole("textbox", { name: "Unit", exact: true }),
+    page.getByLabel("Unit", { exact: true }),
   ).toHaveValue("tooth");
   await expect(
-    page.getByRole("textbox", { name: "Unit", exact: true }),
+    page.getByLabel("Unit", { exact: true }),
   ).toHaveAttribute("readonly", "");
   await page
     .getByRole("spinbutton", { name: "Quantity", exact: true })
@@ -298,7 +298,11 @@ test("saved services supply fixed invoice prices, remain clinic scoped and prese
   await expect(page.locator("#draft-total")).toHaveText("₹20,000.00");
   await page.getByRole("button", { name: "Add item", exact: true }).click();
   await page
-    .getByRole("textbox", { name: "Item description", exact: true })
+    .getByRole("combobox", { name: "Treatment / medicine", exact: true })
+    .nth(1)
+    .selectOption("custom");
+  await page
+    .getByLabel("Item description", { exact: true })
     .nth(1)
     .fill("Fictional one-off charge");
   await page
@@ -431,7 +435,7 @@ test("saved services supply fixed invoice prices, remain clinic scoped and prese
     page
       .getByRole("combobox", { name: "Treatment / medicine", exact: true })
       .locator("option"),
-  ).toHaveCount(1);
+  ).toHaveCount(2);
   await page.getByRole("button", { name: "Cancel", exact: true }).click();
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.goto("/#/treatments");
@@ -508,8 +512,12 @@ test("saved services supply fixed invoice prices, remain clinic scoped and prese
     .getByRole("button", { name: "Create bill", exact: true })
     .first()
     .click();
-  await page.getByRole("button", { name: "Add item", exact: true }).click();
   for (let index = 0; index < 2; index++) {
+    if (index) await page.getByRole("button", { name: "Add item", exact: true }).click();
+    await page
+      .getByRole("combobox", { name: "Treatment / medicine", exact: true })
+      .nth(index)
+      .selectOption("custom");
     await page
       .getByRole("textbox", { name: "Item description", exact: true })
       .nth(index)
@@ -643,7 +651,7 @@ test("saved services supply fixed invoice prices, remain clinic scoped and prese
     .getByRole("combobox", { name: "Treatment / medicine", exact: true })
     .selectOption(medicine.serviceId);
   await expect(
-    page.getByRole("textbox", { name: "Unit", exact: true }),
+    page.getByLabel("Unit", { exact: true }),
   ).toHaveValue("tablet");
   await expect(
     page.getByRole("spinbutton", { name: "Unit price", exact: true }),
