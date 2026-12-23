@@ -58,7 +58,7 @@
       if (rows.size() != 1 || !(rows[0].role in ['OWNER','RECEPTION','DOCTOR'])) throw new IllegalArgumentException('Your account does not have access to this clinic.')
       def tenants = ec.entity.find('idea.hms.Tenant').condition('organizationPartyId',rows[0].organizationPartyId).disableAuthz().useCache(false).list()
       if (tenants && tenants[0].status != 'Active') {
-        ec.web?.request?.setAttribute('ideaPublicError','This clinic is suspended. Contact the idea HMS administrator.')
+        ec.web?.request?.setAttribute('ideaPublicError','This clinic is suspended. Contact the Idea HMS administrator.')
         throw new IllegalArgumentException('Clinic access is suspended.')
       }
       membership = new LinkedHashMap(rows[0])

@@ -63,17 +63,14 @@ body.auth-page {
   gap: 10px;
 }
 .auth-page .auth-brand .brand-name {
-  font-family: Manrope, sans-serif;
-  font-size: 30px;
-  letter-spacing: -1px;
+  font-size: 31px;
 }
-.auth-page .auth-brand .brand-product {
+.auth-page .auth-brand .brand-company {
   font-size: 12px;
-  letter-spacing: 1.7px;
 }
 .auth-page .auth-brand idea-diamond {
-  width: 42px;
-  height: 42px;
+  width: 48px;
+  height: 48px;
 }
 .auth-page idea-diamond * {
   animation: none !important;
@@ -226,16 +223,12 @@ body.auth-page {
   color: #c7dfef;
 }
 .auth-footer span:first-child {
-  font-family: Manrope, sans-serif;
   color: white;
-  font-weight: 700;
+  font-weight: 600;
   font-size: 16px;
-  letter-spacing: -0.5px;
 }
 .auth-footer b {
-  font-size: 10px;
-  font-weight: 500;
-  letter-spacing: 1.2px;
+  font-weight: 400;
 }
 .auth-footer i {
   width: 1px;

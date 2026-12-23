@@ -1,10 +1,10 @@
-# idea HMS
+# Idea HMS
 
 A focused clinic management system by **Ideastone Technologies**. Patients, appointments, clinical history, invoices, payments, advances and dues in one workspace.
 
 Uranian blue **#AFDBF5**, a faceted diamond identity, Manrope branding and IBM Plex Sans interface typography, and the familiar CARE layout: sidebar, clinic header, patient workspace, tabs, tables and side drawers.
 
-![idea HMS sign-in](docs/screenshots/sign-in.png)
+![Idea HMS sign-in](docs/screenshots/sign-in.png)
 
 ## Run on this computer
 

@@ -28,25 +28,30 @@
 .wordmark {
   display: inline-flex;
   align-items: center;
-  gap: 9px;
+  gap: 10px;
   white-space: nowrap;
   line-height: 1;
-  font-family: Manrope, "Segoe UI", sans-serif;
+  font-family: "IBM Plex Sans", "Segoe UI", sans-serif;
   letter-spacing: normal;
 }
+.brand-text {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
 .wordmark .brand-name {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 7px;
   font-size: 25px;
-  font-weight: 800;
-  letter-spacing: -1.1px;
-  line-height: 1.15;
+  font-weight: 600;
+  letter-spacing: -0.3px;
+  color: #1f3d54;
 }
 .wordmark .brand-product {
-  font-size: 12px;
-  letter-spacing: 1.1px;
-  font-weight: 700;
+  font-weight: 400;
+  color: var(--brand-strong);
+}
+.brand-company {
+  font-size: 11px;
+  font-weight: 400;
   color: #557a95;
 }
 idea-diamond {
@@ -244,15 +249,6 @@ idea-loader svg {
   padding: 2px 13px 21px;
   margin-bottom: 18px;
 }
-.brand .powered {
-  font-family: Manrope, sans-serif;
-  font-size: 8px;
-  font-weight: 600;
-  letter-spacing: 0.7px;
-  margin: 8px 0 0 43px;
-  white-space: nowrap;
-  color: #7d93a3;
-}
 .sidebar {
   width: var(--sidebar-width);
   transition:
@@ -381,13 +377,6 @@ idea-auth-field {
 .auth-brand idea-diamond {
   width: 40px;
   height: 40px;
-}
-.auth-brand .powered {
-  margin: 8px 0 0 49px;
-  font-family: Manrope, sans-serif;
-  font-size: 8px;
-  letter-spacing: 1.1px;
-  color: #6c8ba1;
 }
 .auth-story {
   display: flex;
@@ -817,16 +806,8 @@ idea-auth-field {
     padding-left: 8px;
     padding-right: 30px;
   }
-  .sidebar .brand .powered {
-    font-size: 7px;
-    letter-spacing: 0.35px;
-    margin-left: 41px;
-  }
   .sidebar .wordmark .brand-name {
     font-size: 23px;
-  }
-  .sidebar .wordmark .brand-product {
-    font-size: 10px;
   }
   .sidebar .wordmark {
     gap: 7px;

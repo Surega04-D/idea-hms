@@ -170,7 +170,7 @@ test("tenant self-registration, isolation, SaaS access controls and persistent s
     await page
       .locator(".auth-brand .brand-name")
       .evaluate((el) => getComputedStyle(el).fontFamily),
-  ).toContain("Manrope");
+  ).toContain("IBM Plex Sans");
   await page.mouse.move(190, 270);
   await expect(page.locator("idea-auth-field")).toHaveAttribute(
     "data-motion",
