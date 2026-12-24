@@ -21,9 +21,11 @@
       String username=(ec.web.requestParameters.username ?: '').toString().trim()
       String password=(ec.web.requestParameters.password ?: '').toString()
       if (username.contains('@')) username=username.toLowerCase()
+      long signedInAt=System.currentTimeMillis()
       if (!username || username.length()>200 || password.length()>200 || !ec.user.loginUser(username,password)) {
         ec.message.clearAll(); ec.web.response.setStatus(401); ec.web.sendJsonResponse(groovy.json.JsonOutput.toJson([ok:false,error:'Sign-in failed. Check your credentials or try again after the lockout period.'])); return
       }
+      ec.web.sessionAttributes.ideaSignedInAt=signedInAt
       try {
         def access=ec.service.sync().name('idea.SecurityServices.get#Access').call()
         if (ec.message.hasError() || !access?.membership) throw new IllegalArgumentException('Clinic access unavailable')

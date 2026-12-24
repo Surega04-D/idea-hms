@@ -4,7 +4,7 @@
 
 | Role | Work |
 |---|---|
-| SaaS administrator | Register/manage tenant access and suspend/reactivate clinics; account metadata only |
+| SaaS administrator | Create and edit clinic accounts, manage their logins and login limits, record yearly renewals, suspend/reactivate; account details and totals only |
 | Clinic Owner | Clinic setup, staff, doctor availability, all records, bill cancellation, advance refunds |
 | Reception / Cashier | Patient registration, appointments, check-in, bills, receipts, dues and advances |
 | Doctor | Patient demographics, appointments, consultations and clinical history; no billing data |

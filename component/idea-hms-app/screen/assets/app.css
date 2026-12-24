@@ -2403,3 +2403,25 @@ input[type=color]{padding:4px;height:44px;cursor:pointer}
   .bill-preview[data-template=letterhead][data-letterhead~=footer]{padding-bottom:44mm!important}
   .bill-preview[data-paper=a5][data-template=letterhead][data-letterhead~=footer]{padding-bottom:32mm!important}
 }
+
+/* SaaS administration */
+a.tenant-name{color:inherit;font-weight:500}
+a.tenant-name:hover{text-decoration:underline}
+.receipt-item .tenant-meta{display:block}
+.tenant-tabs{display:flex;gap:24px;padding:4px 22px 0;border-bottom:1px solid var(--line);overflow-x:auto}
+.tenant-tabs .tab{cursor:pointer;color:inherit;font:inherit;font-size:14px}
+.tenant-tabs .tab.active{border-bottom-color:var(--brand-strong);color:var(--brand-strong);font-weight:500}
+.tenant-more>summary{cursor:pointer;font-weight:500;padding:12px 0;color:var(--brand-strong)}
+.tenant-more.card>summary{padding:18px 22px}
+.password-new{display:flex;gap:12px;align-items:flex-end}
+.password-new label{flex:1;min-width:0}
+.tenant-table td .btn+.btn{margin-left:6px}
+@media (max-width:700px){
+  .tenant-table thead{display:none}
+  .tenant-table :is(table,tbody,tr,td){display:block;min-width:0;width:100%}
+  .tenant-table tr{padding:14px 20px;border-bottom:1px solid var(--line)}
+  .tenant-table td{padding:4px 0;border:0;text-align:left;white-space:normal;overflow-wrap:anywhere}
+  .tenant-table td[data-label]::before{content:attr(data-label) ": ";color:var(--muted)}
+  .tenant-table td .tenant-meta{overflow-wrap:anywhere}
+  .password-new{flex-wrap:wrap}
+}

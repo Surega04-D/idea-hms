@@ -7,6 +7,7 @@
 - Session ID rotation at sign-in, HttpOnly/SameSite=Strict cookies and session-token CSRF checks for mutations.
 - SaaS administrator, clinic Owner, Doctor and Reception/Cashier roles enforced server-side; active membership and tenant status rechecked on requests.
 - Atomic tenant signup with unique normalized workspace IDs and owner emails, scoped registration replay handling, native password validation, CSRF and signup rate limits. Public signup always grants clinic Owner, never platform access.
+- A password reset by the SaaS administrator ends that login's existing sessions, and login limits are enforced by the server.
 - Tenant suspension gates existing sessions. Platform views project account metadata without tenant clinical or financial records.
 - Explicit clinic scope and record-ownership checks for reads and mutations, independent of client-provided IDs.
 - By default reception receives no consultation note/history payload and doctors receive no financial records. Owners may explicitly grant or remove module access. Restricted clinical and financial data is omitted from responses; read-only grants reject mutations.

@@ -1049,6 +1049,8 @@
         }
         case 'staff.create': {
           allow(['OWNER'])
+          def tenant=ec.entity.find('idea.hms.Tenant').condition('organizationPartyId',org).disableAuthz().useCache(false).one()
+          if (tenant?.organizationPartyId == org && tenant.loginLimit && query('Membership').condition('active','Y').count() >= tenant.loginLimit) fail('Your clinic has reached its limit of '+tenant.loginLimit+' logins. Disable one you no longer need, or contact the Idea HMS administrator.')
           String username=text('username',60,true)
           if (!(username ==~ /[a-zA-Z0-9_.-]{3,60}/)) fail('Use 3–60 letters, numbers, dots, underscores or hyphens for the username.')
           def access=staffAccess()

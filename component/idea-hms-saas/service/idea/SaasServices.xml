@@ -17,6 +17,15 @@
     <actions><script><![CDATA[
       def fail={ String message -> ec.web?.request?.setAttribute('ideaPublicError',message); throw new IllegalArgumentException(message) }
       if (ec.user.userId) fail('Sign out before creating a separate clinic account.')
+      result=ec.service.sync().name('idea.SaasServices.provision#Tenant').parameters([payload:payload,requestKey:requestKey]).call()?.result
+    ]]></script></actions>
+  </service>
+  <service verb="provision" noun="Tenant" authenticate="anonymous-all" allow-remote="false">
+    <description>Creates a clinic with its owner. Callers decide who may do so.</description>
+    <in-parameters><parameter name="payload" type="Map" required="true"/><parameter name="requestKey" required="true"/></in-parameters>
+    <out-parameters><parameter name="result" type="Map"/></out-parameters>
+    <actions><script><![CDATA[
+      def fail={ String message -> ec.web?.request?.setAttribute('ideaPublicError',message); throw new IllegalArgumentException(message) }
       // One durable lock serializes workspace/email uniqueness and account provisioning.
       ec.entity.find('idea.hms.Clinic').condition('organizationPartyId','IDEA').disableAuthz().forUpdate(true).one()
       if (!(requestKey ==~ /[a-zA-Z0-9-]{16,80}/)) fail('A valid signup request key is required.')
@@ -50,8 +59,8 @@
       ec.entity.makeValue('idea.hms.Clinic').setAll([organizationPartyId:org,name:name,phone:phone,ownerUserId:account.userId,pharmacyEnabled:'N',nextPatient:1,nextInvoice:1,nextReceipt:1]).create()
       ec.entity.makeValue('idea.hms.Membership').setAll([organizationPartyId:org,userId:account.userId,role:'OWNER',displayName:ownerName,active:'Y']).create()
       String tenantId=UUID.randomUUID().toString()
-      ec.entity.makeValue('idea.hms.Tenant').setAll([tenantId:tenantId,organizationPartyId:org,workspaceCode:workspace.canonical,ownerUserId:account.userId,ownerEmail:email,status:'Active',createdAt:ec.user.nowTimestamp,signupKey:requestKey,signupSession:sessionHash]).create()
-      ec.entity.makeValue('idea.hms.AuditEvent').setAll([auditEventId:UUID.randomUUID().toString(),organizationPartyId:org,userId:account.userId,action:'tenant.register',targetId:tenantId,createdAt:ec.user.nowTimestamp]).create()
+      ec.entity.makeValue('idea.hms.Tenant').setAll([tenantId:tenantId,organizationPartyId:org,workspaceCode:workspace.canonical,ownerUserId:account.userId,ownerEmail:email,status:'Active',renewalDate:java.sql.Date.valueOf(ec.user.nowTimestamp.toLocalDateTime().toLocalDate().plusYears(1)),createdAt:ec.user.nowTimestamp,signupKey:requestKey,signupSession:sessionHash]).create()
+      ec.entity.makeValue('idea.hms.AuditEvent').setAll([auditEventId:UUID.randomUUID().toString(),organizationPartyId:org,userId:ec.user.userId ?: account.userId,action:'tenant.register',targetId:tenantId,createdAt:ec.user.nowTimestamp]).create()
       result=[ok:true,tenantId:tenantId,workspaceCode:workspace.canonical,email:email]
     ]]></script></actions>
   </service>
@@ -74,11 +83,33 @@
     <actions><script><![CDATA[
       def access=ec.service.sync().name('idea.SecurityServices.get#Access').call().membership
       if (access?.role != 'PLATFORM_ADMIN') throw new IllegalArgumentException('Platform administrator access is required.')
-      def tenants=ec.entity.find('idea.hms.Tenant').disableAuthz().useCache(false).orderBy('-createdAt').list().collect { tenant ->
-        def clinic=ec.entity.find('idea.hms.Clinic').condition('organizationPartyId',tenant.organizationPartyId).disableAuthz().one()
-        [tenantId:tenant.tenantId,workspaceCode:tenant.workspaceCode,name:clinic?.name,phone:clinic?.phone,ownerEmail:tenant.ownerEmail,status:tenant.status,statusReason:tenant.statusReason,createdAt:tenant.createdAt,staffCount:ec.entity.find('idea.hms.Membership').condition('organizationPartyId',tenant.organizationPartyId).condition('active','Y').disableAuthz().count()]
+      def all={ String type -> ec.entity.find('idea.hms.'+type).disableAuthz().useCache(false) }
+      def totals={ String type -> all(type).selectField('organizationPartyId,total').list().collectEntries { [(it.organizationPartyId):it.total as long] } }
+      def patientTotals=totals('ClinicPatientCount'), appointmentTotals=totals('ClinicAppointmentCount'), invoiceTotals=totals('ClinicInvoiceCount')
+      // ponytail: reads the whole audit table for "last active"; keep a last-seen column if it grows slow.
+      def activity=all('UserLastActivity').selectField('organizationPartyId,userId,lastAt').list().collectEntries { [([it.organizationPartyId,it.userId]):it.lastAt] }
+      def clinics=all('Clinic').selectField('organizationPartyId,name,phone,address,pincode,clinicType,gstNumber').list().collectEntries { [(it.organizationPartyId):it] }
+      def tenantRows=all('Tenant').orderBy('-createdAt').list()
+      def tenantOrgs=tenantRows*.organizationPartyId as Set
+      def memberships=all('Membership').list().findAll { it.organizationPartyId in tenantOrgs }
+      def accounts=memberships ? ec.entity.find('moqui.security.UserAccount').condition('userId','in',memberships*.userId).selectField('userId,username').disableAuthz().useCache(false).list().collectEntries { [(it.userId):it] } : [:]
+      def roleNames=all('ClinicRole').selectField('clinicRoleId,name').list().collectEntries { [(it.clinicRoleId):it.name] }
+      def renewals=all('TenantRenewal').orderBy('-createdAt').list().groupBy { it.tenantId }
+      def today=ec.user.nowTimestamp.toLocalDateTime().toLocalDate()
+      def tenants=tenantRows.collect { tenant ->
+        String org=tenant.organizationPartyId
+        def clinic=clinics[org]
+        def logins=memberships.findAll { it.organizationPartyId == org }.sort { (it.role == 'OWNER' ? '0' : '1')+(it.displayName ?: '').toLowerCase() }.collect {
+          [userId:it.userId,name:it.displayName,username:accounts[it.userId]?.username,role:it.role,roleName:roleNames[it.clinicRoleId],active:it.active == 'Y',lastActiveAt:activity[[org,it.userId]]]
+        }
+        [tenantId:tenant.tenantId,workspaceCode:tenant.workspaceCode,name:clinic?.name,phone:clinic?.phone,address:clinic?.address,pincode:clinic?.pincode,clinicType:clinic?.clinicType,gstNumber:clinic?.gstNumber,
+          ownerEmail:tenant.ownerEmail,status:tenant.status,statusReason:tenant.statusReason,createdAt:tenant.createdAt,loginLimit:tenant.loginLimit,adminNotes:tenant.adminNotes,
+          renewalDate:tenant.renewalDate?.toString(),daysToRenewal:tenant.renewalDate ? java.time.temporal.ChronoUnit.DAYS.between(today,tenant.renewalDate.toLocalDate()) : null,
+          staffCount:logins.count { it.active },logins:logins,lastActiveAt:logins*.lastActiveAt.findAll().max(),patientCount:patientTotals[org] ?: 0,appointmentCount:appointmentTotals[org] ?: 0,invoiceCount:invoiceTotals[org] ?: 0,
+          renewals:(renewals[tenant.tenantId] ?: []).collect { [renewalId:it.renewalId,paidOn:it.paidOn?.toString(),amount:it.amount,method:it.method,reference:it.reference,previousDate:it.previousDate?.toString(),renewedUntil:it.renewedUntil?.toString()] }]
       }
-      result=[ok:true,mode:'platform',user:[userId:ec.user.userId,name:'SaaS administrator',role:'PLATFORM_ADMIN',isPlatformAdmin:true],clinic:[name:'Idea HMS Platform'],tenants:tenants,patients:[],members:[],appointments:[],visits:[],amendments:[],schedules:[],invoices:[],lines:[],receipts:[],refunds:[],balances:[:],audit:[]]
+      def history=all('AuditEvent').condition('organizationPartyId','IDEA').condition('action','in',['tenant.create','tenant.update','tenant.status','tenant.suspend','tenant.renew','login.enable','login.disable','login.password']).orderBy('-createdAt').list().groupBy { it.targetId }.values().collectMany { it.take(20) }.collect { [action:it.action,targetId:it.targetId,createdAt:it.createdAt] }.sort { a,b -> b.createdAt <=> a.createdAt }
+      result=[ok:true,mode:'platform',user:[userId:ec.user.userId,name:'SaaS administrator',role:'PLATFORM_ADMIN',isPlatformAdmin:true],clinic:[name:'Idea HMS Platform'],today:today.toString(),tenants:tenants,adminHistory:history,patients:[],members:[],appointments:[],visits:[],amendments:[],schedules:[],invoices:[],lines:[],receipts:[],refunds:[],balances:[:],audit:[]]
     ]]></script></actions>
   </service>
   <service verb="execute" noun="PlatformAction" authenticate="anonymous-all" allow-remote="false">
@@ -89,13 +120,99 @@
       def fail={ String message -> ec.web?.request?.setAttribute('ideaPublicError',message); throw new IllegalArgumentException(message) }
       if (access?.role != 'PLATFORM_ADMIN') fail('Platform administrator access is required.')
       ec.entity.find('idea.hms.Clinic').condition('organizationPartyId','IDEA').disableAuthz().forUpdate(true).one()
-      String target
-      if (action == 'tenant.status') {
+      if (!requestKey || requestKey.length()>80) fail('A valid request key is required.')
+      // Never retain a digest of password material in the request ledger.
+      def fingerprint=new LinkedHashMap(payload)
+      ['password','oldPassword','newPassword','confirmPassword'].each { fingerprint.remove(it) }
+      String digest=java.security.MessageDigest.getInstance('SHA-256').digest(groovy.json.JsonOutput.toJson(fingerprint).getBytes('UTF-8')).encodeHex().toString()
+      def prior=ec.entity.find('idea.hms.RequestKey').condition('organizationPartyId','IDEA').condition('requestKey',requestKey).disableAuthz().useCache(false).one()
+      if (prior) {
+        if (prior.userId != ec.user.userId || prior.action != action || prior.payloadHash != digest) fail('This request key was already used for another operation.')
+        // The digest leaves passwords out, so a retry with a different one must not look successful.
+        if (action in ['tenant.create','login.password','password.change']) fail('This was already saved with the password entered the first time. Close this form and check before trying again.')
+        result=[ok:true,id:prior.targetId,replayed:true]; return
+      }
+      def text={ String key, int max, boolean required=false ->
+        String value=(payload[key] ?: '').toString().trim()
+        if ((required && !value) || value.length()>max) fail('Check '+key+' (maximum '+max+' characters).')
+        value
+      }
+      def date={ String key, boolean required=false ->
+        String value=text(key,10,required)
+        if (!value) return null
+        java.time.LocalDate parsed
+        try { parsed=java.time.LocalDate.parse(value) } catch (Exception ignored) { fail('Enter a valid date.') }
+        if (parsed.year<2000 || parsed.year>2100) fail('Enter a valid date.')
+        java.sql.Date.valueOf(parsed)
+      }
+      def lockTenant={
+        def row=payload.tenantId ? ec.entity.find('idea.hms.Tenant').condition('tenantId',payload.tenantId).disableAuthz().useCache(false).forUpdate(true).one() : null
+        if (!row || row.tenantId != payload.tenantId) fail('Choose a valid clinic.')
+        row
+      }
+      // The same row lock the clinic's own changes take, so neither side overwrites the other.
+      def lockClinic={ tenant ->
+        def row=ec.entity.find('idea.hms.Clinic').condition('organizationPartyId',tenant.organizationPartyId).disableAuthz().useCache(false).forUpdate(true).one()
+        if (!row || row.organizationPartyId != tenant.organizationPartyId) fail('Clinic unavailable.')
+        row
+      }
+      def activeLogins={ tenant -> ec.entity.find('idea.hms.Membership').condition('organizationPartyId',tenant.organizationPartyId).condition('active','Y').disableAuthz().useCache(false).count() }
+      def saveDetails={ tenant ->
+        String clinicType=text('clinicType',40), pincode=text('pincode',6), gst=text('gstNumber',15).toUpperCase(), limit=text('loginLimit',5)
+        if (clinicType && !(clinicType in ['Clinic','Private Hospital','TeleMedicine','Private Labs','Other'])) fail('Choose a clinic type from the list.')
+        if (pincode && !(pincode ==~ /[1-9][0-9]{5}/)) fail('Enter a 6-digit pincode.')
+        if (gst && !(gst ==~ /[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]/)) fail('Enter a valid 15-character GST number.')
+        if (limit && !(limit ==~ /[1-9][0-9]{0,3}/)) fail('Enter a login limit from 1 to 9999, or leave it empty for no limit.')
+        // Only what was sent changes, so an old form cannot undo the clinic's own edits.
+        def sent={ Map values -> values.findAll { payload.containsKey(it.key == 'name' ? 'clinicName' : it.key) } }
+        lockClinic(tenant).setAll(sent([name:text('clinicName',200,payload.containsKey('clinicName')),phone:text('phone',30),address:text('address',2000),clinicType:clinicType,pincode:pincode,gstNumber:gst])).update()
+        tenant.setAll(sent([loginLimit:limit ? limit as long : null,renewalDate:date('renewalDate'),adminNotes:text('adminNotes',2000) ?: null])).update()
+      }
+      def lockLogin={ tenant ->
+        def row=payload.userId ? ec.entity.find('idea.hms.Membership').condition('organizationPartyId',tenant.organizationPartyId).condition('userId',payload.userId).disableAuthz().useCache(false).forUpdate(true).one() : null
+        if (!row || row.organizationPartyId != tenant.organizationPartyId || row.userId != payload.userId) fail('Login not found in this clinic.')
+        if (ec.entity.find('idea.hms.PlatformAdmin').condition('userId',row.userId).disableAuthz().useCache(false).one()) fail('A SaaS administrator account cannot be changed here.')
+        row
+      }
+      String target, auditAction=action
+      if (action == 'tenant.create') {
+        def created=ec.service.sync().name('idea.SaasServices.provision#Tenant').parameters([payload:payload,requestKey:requestKey]).call()?.result
+        if (ec.message.hasError() || !created?.tenantId) fail(ec.web?.request?.getAttribute('ideaPublicError') ?: 'The clinic could not be created. Check the details and try again.')
+        payload.tenantId=created.tenantId; saveDetails(lockTenant()); target=created.tenantId
+      } else if (action == 'tenant.update') {
+        def tenant=lockTenant(); saveDetails(tenant); target=tenant.tenantId
+      } else if (action == 'tenant.renew') {
+        def tenant=lockTenant(), until=date('renewedUntil',true), paidOn=date('paidOn',true)
+        if (!until.after(java.sql.Date.valueOf(ec.user.nowTimestamp.toLocalDateTime().toLocalDate())) || (tenant.renewalDate && !until.after(tenant.renewalDate))) fail('The next renewal date must be in the future and after the current one.')
+        BigDecimal amount
+        try { amount=new BigDecimal(text('amount',12) ?: '0') } catch (NumberFormatException ignored) { fail('Enter a valid amount.') }
+        if (amount<0 || amount.scale()>2 || amount>99999999) fail('Use an amount from 0 to 99,999,999 with up to two decimals.')
+        String method=text('method',20)
+        if (method && !(method in ['Cash','UPI','Card','Bank transfer','Other'])) fail('Choose a payment method from the list.')
+        ec.entity.makeValue('idea.hms.TenantRenewal').setAll([renewalId:UUID.randomUUID().toString(),tenantId:tenant.tenantId,paidOn:paidOn,amount:amount,method:method,reference:text('reference',200),previousDate:tenant.renewalDate,renewedUntil:until,createdAt:ec.user.nowTimestamp,createdBy:ec.user.userId]).create()
+        tenant.renewalDate=until; tenant.update(); target=tenant.tenantId
+      } else if (action == 'login.status') {
+        def tenant=lockTenant(); lockClinic(tenant); def login=lockLogin(tenant)
+        if (login.role == 'OWNER') fail('The owner login stays active. Suspend the clinic to stop its access.')
+        if (!(payload.active in ['Y','N'])) fail('Choose to enable or disable this login.')
+        if (payload.active == 'Y' && login.active != 'Y' && tenant.loginLimit && activeLogins(tenant)>=tenant.loginLimit) fail('This clinic has reached its login limit. Raise the limit first.')
+        login.active=payload.active; login.update(); target=login.userId; auditAction=payload.active == 'Y' ? 'login.enable' : 'login.disable'
+      } else if (action == 'login.password') {
+        def tenant=lockTenant(); lockClinic(tenant); def login=lockLogin(tenant)
+        def next=payload.newPassword
+        if (!(next instanceof String) || !next || next.length()>200) fail('Enter a new password (maximum 200 characters).')
+        if (login.role == 'OWNER' && (next.length()<14 || !(next =~ /[0-9]/) || !(next =~ /[^a-zA-Z0-9]/))) fail('Use a password of at least 14 characters, including a number and a symbol.')
+        if (next != payload.confirmPassword) fail('The password confirmation does not match.')
+        def changed=ec.service.sync().name('org.moqui.impl.UserServices.update#PasswordInternal').disableAuthz().parameters([userId:login.userId,newPassword:next,newPasswordVerify:next,requirePasswordChange:'N']).call()
+        if (ec.message.hasError() || !changed?.updateSuccessful) fail('Password could not be changed. Choose one this person has not used recently.')
+        // Whoever was signed in with the old password must sign in again.
+        login.signedOutAt=new java.sql.Timestamp(System.currentTimeMillis()); login.update(); target=login.userId
+      } else if (action == 'tenant.status') {
         def tenant=ec.entity.find('idea.hms.Tenant').condition('tenantId',payload.tenantId).disableAuthz().useCache(false).forUpdate(true).one()
         if (!tenant || !(payload.status in ['Active','Suspended'])) fail('Choose a valid clinic and status.')
         String reason=(payload.reason ?: '').toString().trim()
         if (payload.status == 'Suspended' && (!reason || reason.length()>200)) fail('Give a reason for suspending this clinic (up to 200 characters).')
-        tenant.status=payload.status; tenant.statusReason=payload.status == 'Suspended' ? reason : null; tenant.update(); target=tenant.tenantId
+        tenant.status=payload.status; tenant.statusReason=payload.status == 'Suspended' ? reason : null; tenant.update(); target=tenant.tenantId; if (payload.status == 'Suspended') auditAction='tenant.suspend'
       } else if (action == 'password.change') {
         String old=(payload.oldPassword ?: '').toString(); String next=(payload.newPassword ?: '').toString()
         if (next.length()<14 || next.length()>200 || !(next =~ /[0-9]/) || !(next =~ /[^a-zA-Z0-9]/) || next!=payload.confirmPassword) fail('Enter a new password of at least 14 characters, including a number and a symbol, with matching confirmation.')
@@ -104,7 +221,8 @@
         if (ec.message.hasError() || !changed?.updateSuccessful) fail('Password could not be changed. Include a digit and a symbol.')
         target=ec.user.userId
       } else fail('This action is not available in the SaaS administrator workspace.')
-      ec.entity.makeValue('idea.hms.AuditEvent').setAll([auditEventId:UUID.randomUUID().toString(),organizationPartyId:'IDEA',userId:ec.user.userId,action:action,targetId:target,createdAt:ec.user.nowTimestamp]).create()
+      ec.entity.makeValue('idea.hms.AuditEvent').setAll([auditEventId:UUID.randomUUID().toString(),organizationPartyId:'IDEA',userId:ec.user.userId,action:auditAction,targetId:target,createdAt:ec.user.nowTimestamp]).create()
+      ec.entity.makeValue('idea.hms.RequestKey').setAll([organizationPartyId:'IDEA',requestKey:requestKey,userId:ec.user.userId,action:action,targetId:target,payloadHash:digest]).create()
       result=[ok:true,id:target]
     ]]></script></actions>
   </service>

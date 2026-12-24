@@ -99,7 +99,7 @@ test.afterAll(async () => {
     ])
       sql(`DELETE FROM ${table} WHERE organization_party_id=${q(fixture.org)}`);
     sql(
-      `DELETE FROM audit_event WHERE target_id IN (SELECT tenant_id FROM tenant WHERE organization_party_id=${q(fixture.org)}); DELETE FROM tenant WHERE organization_party_id=${q(fixture.org)}; DELETE FROM clinic WHERE organization_party_id=${q(fixture.org)}; DELETE FROM user_login_history WHERE user_id=${q(fixture.user)}; DELETE FROM user_password_history WHERE user_id=${q(fixture.user)}; DELETE FROM user_account WHERE user_id=${q(fixture.user)};`,
+      `DELETE FROM request_key WHERE target_id IN (SELECT tenant_id FROM tenant WHERE organization_party_id=${q(fixture.org)}); DELETE FROM audit_event WHERE target_id IN (SELECT tenant_id FROM tenant WHERE organization_party_id=${q(fixture.org)}); DELETE FROM tenant WHERE organization_party_id=${q(fixture.org)}; DELETE FROM clinic WHERE organization_party_id=${q(fixture.org)}; DELETE FROM user_login_history WHERE user_id=${q(fixture.user)}; DELETE FROM user_password_history WHERE user_id=${q(fixture.user)}; DELETE FROM user_account WHERE user_id=${q(fixture.user)};`,
     );
   }
 });
@@ -442,9 +442,8 @@ test("tenant self-registration, isolation, SaaS access controls and persistent s
   await page.getByLabel("Password", { exact: true }).fill(ownerPassword);
   await submitSignIn(page);
   await expect(
-    page.getByRole("heading", { name: "SaaS overview", exact: true }),
+    page.getByRole("heading", { name: "Clinics", exact: true }),
   ).toBeVisible();
-  await page.getByRole("link", { name: "Clinics", exact: true }).click();
   await expect(page.locator("tbody")).toContainText(prefix + "-b");
   await page.screenshot({
     path: "output/qa/saas-clinics-v02.png",

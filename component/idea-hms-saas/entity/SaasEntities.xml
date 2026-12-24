@@ -12,6 +12,10 @@
     <field name="status" type="text-short" default="'Active'"/>
     <field name="createdAt" type="date-time"/>
     <field name="statusReason" type="text-medium"/>
+    <!-- Empty means no limit. Counts active logins, the owner included. -->
+    <field name="loginLimit" type="number-integer"/>
+    <field name="renewalDate" type="date"/>
+    <field name="adminNotes" type="text-long"/>
     <field name="signupKey" type="id-long"/>
     <field name="signupSession" type="text-medium"/>
     <relationship type="one" related="idea.hms.Clinic"/>
@@ -19,4 +23,40 @@
     <index name="IDEA_TENANT_ORG" unique="true"><index-field name="organizationPartyId"/></index>
     <index name="IDEA_TENANT_SIGNUP" unique="true"><index-field name="signupKey"/></index>
   </entity>
+  <entity entity-name="TenantRenewal" package="idea.hms">
+    <field name="renewalId" type="id" is-pk="true"/>
+    <field name="tenantId" type="id"/>
+    <field name="paidOn" type="date"/>
+    <field name="amount" type="currency-amount"/>
+    <field name="method" type="text-short"/>
+    <field name="reference" type="text-medium"/>
+    <field name="previousDate" type="date"/>
+    <field name="renewedUntil" type="date"/>
+    <field name="createdAt" type="date-time"/>
+    <field name="createdBy" type="id"/>
+    <relationship type="one" related="idea.hms.Tenant"/>
+    <index name="IDEA_RENEWAL_TENANT"><index-field name="tenantId"/></index>
+  </entity>
+  <!-- Totals only: the SaaS administrator never receives the records behind them. -->
+  <view-entity entity-name="ClinicPatientCount" package="idea.hms">
+    <member-entity entity-alias="P" entity-name="idea.hms.Patient"/>
+    <alias entity-alias="P" name="organizationPartyId"/>
+    <alias entity-alias="P" name="total" field="patientId" function="count"/>
+  </view-entity>
+  <view-entity entity-name="ClinicAppointmentCount" package="idea.hms">
+    <member-entity entity-alias="A" entity-name="idea.hms.Appointment"/>
+    <alias entity-alias="A" name="organizationPartyId"/>
+    <alias entity-alias="A" name="total" field="appointmentId" function="count"/>
+  </view-entity>
+  <view-entity entity-name="ClinicInvoiceCount" package="idea.hms">
+    <member-entity entity-alias="I" entity-name="idea.hms.Invoice"/>
+    <alias entity-alias="I" name="organizationPartyId"/>
+    <alias entity-alias="I" name="total" field="invoiceId" function="count"/>
+  </view-entity>
+  <view-entity entity-name="UserLastActivity" package="idea.hms">
+    <member-entity entity-alias="E" entity-name="idea.hms.AuditEvent"/>
+    <alias entity-alias="E" name="organizationPartyId"/>
+    <alias entity-alias="E" name="userId"/>
+    <alias entity-alias="E" name="lastAt" field="createdAt" function="max"/>
+  </view-entity>
 </entities>

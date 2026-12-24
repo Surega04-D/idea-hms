@@ -39,6 +39,8 @@
     <!-- Optional clinic-made role; role above stays DOCTOR or RECEPTION and drives every duty check. -->
     <field name="clinicRoleId" type="id"/>
     <field name="active" type="text-indicator" default="'Y'"/>
+    <!-- Set when the SaaS administrator resets the password: sessions begun earlier no longer count. -->
+    <field name="signedOutAt" type="date-time"/>
     <relationship type="one" related="idea.hms.Clinic"/>
   </entity>
   <entity entity-name="ClinicRole" package="idea.hms">
