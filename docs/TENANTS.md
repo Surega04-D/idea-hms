@@ -11,13 +11,22 @@ Open the sign-in page and choose **Create account**.
 
 The organization/workspace and owner are provisioned together in one transaction, following Zenith ERP's signup structure. Every new tenant starts with an empty patient ledger, its own numbering counters and a clinic Owner role. Public signup cannot grant SaaS administrator access or join another clinic.
 
-The workspace ID identifies the clinic within this application. It does not provision a DNS subdomain. This change does not configure commercial subscription billing or email-verification delivery; no trial-price or email-delivery claim is made in the UI.
+The workspace ID identifies the clinic within this application. It does not provision a DNS subdomain. Renewals are recorded by hand; no payment is collected. This change does not configure online subscription billing or email-verification delivery; no trial-price or email-delivery claim is made in the UI.
 
 ## SaaS administrator
 
-The original installation account, username **owner**, opens **SaaS overview**. Its existing password is retained. It can list tenant clinics, inspect account contact details and suspend/reactivate workspace access.
+The original installation account, username **owner**, opens **Clinics**, the one page of SaaS administration. Its existing password is retained.
 
-Suspending a clinic requires a reason and blocks subsequent owner/staff data reads and mutations, including requests using an existing signed-in session. Reactivation restores access. The SaaS dashboard projects account metadata, without tenant patients, clinical notes, invoices or receipts.
+- **Tabs**: All, **Needs attention** and Suspended. A clinic needs attention when its renewal is due within 30 days or overdue, has no renewal date, or has reached its login limit.
+- **Add clinic**: create a clinic, hospital, lab or other account together with its owner login. The workspace ID is made from the name and a strong password is suggested. The sign-in details are shown once, ready to copy and share privately.
+- **Manage** a clinic: edit its details, keep private notes, and suspend or reactivate it.
+- **Logins**: every login the clinic created (name, username, role, last activity). Disable or enable staff logins, and reset a password. A reset signs that person out everywhere. The owner login cannot be disabled; suspend the clinic instead.
+- **Login limit**: the most active logins the clinic may have, owner included. Empty means no limit. The server refuses a new login at the limit. Lowering the limit does not disable existing logins.
+- **Yearly renewal**: every new clinic gets a renewal date one year ahead. **Record renewal** stores the payment details and moves the date. A passed date is only a reminder to the administrator: it never blocks a clinic, and the clinic does not see it. Accounts created before this feature have no date until one is set.
+- **Download list**: a CSV of the clinics shown by the current tab and search.
+- **History of your changes**: what the administrator changed on each clinic.
+
+Suspending a clinic requires a reason and blocks subsequent owner/staff data reads and mutations, including requests using an existing signed-in session. Reactivation restores access. The SaaS pages show account details and totals (patients, appointments, bills), never the patients, clinical notes, invoices or receipts themselves.
 
 **Signup link** provides the URL to share with a new clinic owner. No outgoing invitation/email is sent automatically.
 

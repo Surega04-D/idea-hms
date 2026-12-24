@@ -25,7 +25,7 @@ On another computer: clone, run `python scripts/init_env.py`, `python scripts/pr
 3. Add doctor working hours for each weekday and choose appointment slot length.
 4. Register a patient, book an appointment and begin using the clinic workflow.
 
-The original `owner` account opens SaaS overview to manage tenant clinics. Its **Internal workspace** preserves the original clinic and records. See [Tenant accounts](docs/TENANTS.md).
+The original `owner` account opens SaaS administration to manage tenant clinics. Its **Internal workspace** preserves the original clinic and records. See [Tenant accounts](docs/TENANTS.md).
 
 **Daily flow:** Patients → Book appointment → Check in → Start visit → Complete clinical notes → Create bill → Review & issue → Collect payment.
 

@@ -528,7 +528,7 @@ const authViews = createAuthViews({
     billDraft = null;
     billSaving = false;
     await refresh();
-    go(state.mode === "platform" ? "platform" : homePage());
+    go(state.mode === "platform" ? "tenants" : homePage());
   },
 });
 const mobileSidebar = matchMedia("(max-width: 760px)");
@@ -579,10 +579,9 @@ function layout(body, active) {
   const billingExpanded = active === "billing" && billingMenuOpen;
   document.body.classList.remove("auth-page");
   const platform = state.mode === "platform";
-  const home = platform ? "platform" : homePage();
+  const home = platform ? "tenants" : homePage();
   const links = platform
     ? [
-        ["platform", "Overview", "overview"],
         ["tenants", "Clinics", "clinic"],
       ]
     : [
@@ -622,26 +621,217 @@ function layout(body, active) {
     </header><div class="content">${body}</div></main>`;
   applySidebarState();
 }
-function platformPage(page = "platform") {
-  const tenants = state.tenants || [];
-  const totalStaff = tenants.reduce(
-    (total, t) => total + Number(t.staffCount),
-    0,
-  );
-  const table = tenants.length
-    ? `<div class="table-wrap"><table><thead><tr><th>Clinic / workspace</th><th>Owner email</th><th>Created</th><th>Staff</th><th>Status</th><th class="right">Actions</th></tr></thead><tbody>${tenants.map((t) => `<tr><td><div class="tenant-name">${esc(t.name)}</div><div class="tenant-meta">${esc(t.workspaceCode)}</div></td><td>${esc(t.ownerEmail)}</td><td>${day(t.createdAt)}</td><td>${t.staffCount}</td><td>${pill(t.status)}</td><td class="right">${button("Details", "tenant-details", t.tenantId, "small")}${t.status === "Active" ? button("Suspend", "tenant-suspend", t.tenantId, "small ghost") : button("Reactivate", "tenant-activate", t.tenantId, "small primary")}</td></tr>`).join("")}</tbody></table></div>`
-    : empty(
-        "Your first clinic starts here",
-        "Share the create-account link with a clinic owner. Their own workspace and owner account are created together.",
-        button("Get signup link", "signup-link", "", "primary", "plus"),
-        "clinic",
-      );
+const clinicTypes = ["Clinic", "Private Hospital", "TeleMedicine", "Private Labs", "Other"];
+const dateDay = (value) => (value ? day(`${value}T12:00:00+05:30`) : "");
+const plural = (n, one, many = `${one}s`) => `${number(n)} ${n === 1 ? one : many}`;
+const RENEWAL_NOTICE_DAYS = 30;
+const renewalDue = (t) => t.daysToRenewal != null && t.daysToRenewal <= RENEWAL_NOTICE_DAYS;
+const renewalPill = (t) => {
+  const left = t.daysToRenewal;
+  if (left == null) return '<span class="pill">Not set</span>';
+  const text = left < 0 ? `Overdue by ${plural(-left, "day")}` : left === 0 ? "Due today" : left <= RENEWAL_NOTICE_DAYS ? `Due in ${plural(left, "day")}` : "Up to date";
+  return `<span class="pill ${left <= 0 ? "red" : renewalDue(t) ? "amber" : "green"}">${text}</span>`;
+};
+const loginCount = (t) => (t.loginLimit ? `${number(t.staffCount)} of ${number(t.loginLimit)}` : `${number(t.staffCount)} · no limit`);
+const lastActive = (value) => (value ? `${day(value)}, ${time(value)}` : "Never");
+const nextYear = (value) => {
+  const [y, m, d] = value.split("-").map(Number);
+  return new Date(Date.UTC(y + 1, m - 1, d)).toISOString().slice(0, 10);
+};
+const tenantById = (id) => state.tenants.find((t) => t.tenantId === id);
+let tenantTab = "all",
+  tenantQuery = "";
+// What the administrator should do next. Suspended clinics are already dealt with.
+const tenantNeeds = (t) =>
+  t.status !== "Active"
+    ? []
+    : [
+        ...(t.daysToRenewal == null ? ["Set a renewal date"] : renewalDue(t) ? ["Renewal"] : []),
+        ...(t.loginLimit && t.staffCount >= t.loginLimit ? ["Login limit reached"] : []),
+      ];
+const tenantTabs = [
+  ["all", "All", () => true],
+  ["attention", "Needs attention", (t) => tenantNeeds(t).length > 0],
+  ["suspended", "Suspended", (t) => t.status === "Suspended"],
+];
+const shownTenants = () =>
+  state.tenants
+    .filter(tenantTabs.find(([key]) => key === tenantTab)[2])
+    .filter((t) =>
+      `${t.name} ${t.workspaceCode} ${t.ownerEmail} ${t.phone || ""} ${t.clinicType || ""}`.toLowerCase().includes(tenantQuery.trim().toLowerCase()),
+    )
+    .sort((a, b) => (b.status === "Active") - (a.status === "Active") || (a.daysToRenewal ?? -Infinity) - (b.daysToRenewal ?? -Infinity) || a.name.localeCompare(b.name));
+function tenantRows() {
+  const list = shownTenants();
+  if (!state.tenants.length)
+    return empty("Add your first clinic", "Create its account and owner login together, then share the sign-in details.", button("Add clinic", "tenant-new", "", "primary", "plus"), "clinic");
+  if (!list.length)
+    return tenantQuery.trim() ? empty("No matching clinics", "Try another name, email or phone number.", "", "clinic") : empty(tenantTab === "attention" ? "Nothing needs attention" : "No suspended clinics", tenantTab === "attention" ? "Renewals and login limits are all in order." : "Every clinic can use the system.", "", "clinic");
+  return `<div class="table-wrap tenant-table"><table><thead><tr><th>Clinic</th><th>Active logins</th><th>Last active</th><th>Yearly renewal</th><th class="right">Actions</th></tr></thead><tbody>${list.map((t) => {
+    const id = t.tenantId, full = tenantNeeds(t).includes("Login limit reached");
+    return `<tr><td><a class="tenant-name" href="#/tenants/${esc(id)}">${esc(t.name)}</a> ${t.status === "Active" ? "" : pill(t.status)}<div class="tenant-meta">${esc([t.clinicType, t.workspaceCode].filter(Boolean).join(" · "))}</div></td><td data-label="Active logins">${loginCount(t)}${full ? '<div class="tenant-meta">Limit reached</div>' : ""}</td><td data-label="Last active">${esc(t.lastActiveAt ? day(t.lastActiveAt) : "Never")}</td><td data-label="Renewal">${renewalPill(t)}<div class="tenant-meta">${esc(dateDay(t.renewalDate))}</div></td><td class="right">${t.status !== "Active" ? "" : t.daysToRenewal == null ? button("Set date", "tenant-date", id, "small primary") : renewalDue(t) ? button("Record renewal", "tenant-renew", id, "small primary") : ""} <a class="btn small" href="#/tenants/${esc(id)}">Manage</a></td></tr>`;
+  }).join("")}</tbody></table></div>`;
+}
+function tenantsPage() {
   layout(
-    `${heading(page === "tenants" ? "Clinics" : "SaaS overview", "Manage tenant clinics and their workspace access.", button("Signup link", "signup-link", "", "primary", "plus"))}
-    ${page !== "tenants" ? `<div class="stats">${stat("Registered clinics", tenants.length, "Independent clinic workspaces", "clinic")}${stat("Active clinics", tenants.filter((t) => t.status === "Active").length, "Open to their own staff", "check")}${stat("Suspended clinics", tenants.filter((t) => t.status === "Suspended").length, "Workspace access paused", "shield")}${stat("Clinic staff", totalStaff, "Owners and their clinic teams", "patients")}</div><div class="platform-banner"><div><h2>One platform. Independent clinics.</h2><p>Each owner manages their staff, appointments, patient histories and billing within their own workspace.</p></div>${pill("SaaS administrator")}</div>` : ""}
-    <section class="card"><div class="card-head"><h2>Tenant clinics</h2><span class="muted small">${tenants.length} clinics</span></div>${table}<div class="table-footer"><span>Account details and access controls</span><span>Clinical records remain inside each clinic</span></div></section>`,
-    page,
+    `${heading("Clinics", `${plural(state.tenants.length, "clinic")} · ${plural(state.tenants.reduce((sum, t) => sum + t.staffCount, 0), "active login")}`, button("Add clinic", "tenant-new", "", "primary", "plus"))}
+    <section class="card"><div class="tenant-tabs" role="group" aria-label="Show clinics">${tenantTabs.map(([key, label, test]) => `<button type="button" class="tab ${key === tenantTab ? "active" : ""}" data-action="tenant-tab" data-id="${key}" aria-pressed="${key === tenantTab}">${label} (${number(state.tenants.filter(test).length)})</button>`).join("")}</div>
+    <div class="toolbar"><div class="search-input">${icon("search", 15)}<input id="tenant-search" type="search" placeholder="Search name, email or phone" value="${esc(tenantQuery)}" aria-label="Search clinics"></div></div>
+    <div id="tenant-results">${tenantRows()}</div>
+    <div class="table-footer"><span>You see totals only. Patient records stay inside each clinic.</span><span class="row">${button("Signup link", "signup-link", "", "small ghost")}${button("Download list", "tenant-export", "", "small ghost")}</span></div></section>`,
+    "tenants",
   );
+}
+const adminActionLabels = {
+  "tenant.create": "Clinic added",
+  "tenant.update": "Clinic details changed",
+  "tenant.status": "Clinic reactivated",
+  "tenant.suspend": "Clinic suspended",
+  "tenant.renew": "Renewal recorded",
+  "login.enable": "Login enabled",
+  "login.disable": "Login disabled",
+  "login.password": "Password reset",
+};
+function tenantPage(id) {
+  const t = tenantById(id);
+  if (!t) return go("tenants");
+  const card = (title, action, body, attrs = "") => `<section class="card" ${attrs}><div class="card-head"><h2>${title}</h2>${action}</div>${body}</section>`;
+  const history = state.adminHistory.filter((h) => h.targetId === id || t.logins.some((l) => l.userId === h.targetId)).slice(0, 20);
+  layout(
+    `<div class="breadcrumb"><a href="#/tenants">Clinics</a>${icon("chevron", 11)}<span>${esc(t.name)}</span></div>
+    ${heading(t.name, [t.clinicType, t.workspaceCode].filter(Boolean).join(" · "), `${button("Edit", "tenant-edit", id, "", "edit")}${t.status === "Active" ? button("Suspend", "tenant-suspend", id) : button("Reactivate", "tenant-activate", id, "primary")}`)}
+    ${t.status === "Suspended" ? `<div class="form-error mb">Suspended: nobody at this clinic can sign in. Reason: ${esc(t.statusReason)}</div>` : ""}
+    ${card(
+      "Logins",
+      `<div class="row"><span class="muted small">${t.loginLimit ? `${loginCount(t)} in use` : `${number(t.staffCount)} active, no limit`}</span>${button("Change limit", "tenant-limit", id, "small")}</div>`,
+      `<div class="table-wrap tenant-table"><table id="tenant-logins"><thead><tr><th>Name</th><th>Role</th><th>Last active</th><th class="right">Actions</th></tr></thead><tbody>${t.logins.map((l) => `<tr><td><span class="strong">${esc(l.name)}</span> ${l.active ? "" : '<span class="pill">Disabled</span>'}<div class="tenant-meta">${esc(l.username)}</div></td><td data-label="Role">${esc(l.roleName || roleLabel(l.role))}</td><td data-label="Last active">${esc(lastActive(l.lastActiveAt))}</td><td class="right">${l.active ? button("Reset password", "login-password", `${id}:${l.userId}`, "small ghost") : ""}${l.role === "OWNER" ? "" : l.active ? button("Disable", "login-disable", `${id}:${l.userId}`, "small ghost") : button("Enable", "login-enable", `${id}:${l.userId}`, "small")}</td></tr>`).join("")}</tbody></table></div>`,
+    )}
+    <div class="settings-grid mt"><div>${card(
+      "Yearly renewal",
+      renewalPill(t),
+      `<div class="card-body">${facts([["Renewal date", esc(dateDay(t.renewalDate) || "Not set")]])}<div class="row mt">${button("Record renewal", "tenant-renew", id, "small primary")}${button(t.renewalDate ? "Change date" : "Set date", "tenant-date", id, "small")}</div>${t.renewals.map((x) => `<div class="receipt-item between"><span>Renewed until ${esc(dateDay(x.renewedUntil))}<span class="tenant-meta">${esc(["Paid " + dateDay(x.paidOn), x.method, x.reference].filter(Boolean).join(" · "))}</span></span><strong>${money(x.amount)}</strong></div>`).join("")}</div>`,
+      'id="tenant-renewal"',
+    )}</div><div>${card(
+      "Account",
+      "",
+      `<div class="card-body">${facts([
+        ["Owner email", esc(t.ownerEmail)],
+        ["Phone", esc(t.phone || "Not set")],
+        ["Address", esc([t.address, t.pincode].filter(Boolean).join(" - "))],
+        ["GSTIN", esc(t.gstNumber)],
+        ["Created", esc(day(t.createdAt))],
+        ["Usage", `${plural(t.patientCount, "patient")}, ${plural(t.appointmentCount, "appointment")}, ${plural(t.invoiceCount, "bill")}`],
+        ["Private notes", t.adminNotes ? `<span class="bill-message">${esc(t.adminNotes)}</span>` : ""],
+      ])}</div>`,
+    )}</div></div>
+    ${history.length ? `<details class="card mt tenant-more"><summary>History of your changes</summary><div class="card-body">${history.map((h) => `<div class="receipt-item between"><span>${esc(adminActionLabels[h.action] || h.action)}${h.targetId === id ? "" : ` · ${esc(t.logins.find((l) => l.userId === h.targetId)?.name || "")}`}</span><span class="small muted">${esc(day(h.createdAt))}, ${esc(time(h.createdAt))}</span></div>`).join("")}</div></details>` : ""}`,
+    "tenants",
+  );
+}
+// 80 random bits, without letters and digits that look alike. Meets the owner password rule.
+function newPassword() {
+  let text;
+  do text = Array.from(crypto.getRandomValues(new Uint8Array(16)), (n) => "abcdefghijkmnpqrstuvwxyz23456789"[n % 32]).join("");
+  while (!/[0-9]/.test(text));
+  return text.match(/.{4}/g).join("-");
+}
+const passwordField = (label, extra = "") =>
+  `<div class="password-new">${field(label, "password", newPassword(), "text", `required maxlength="200" autocomplete="off" spellcheck="false" autocapitalize="off" ${extra}`)}${button("New password", "password-generate")}</div>`;
+// Shown once, right after a password is set: nobody can read it again later.
+function signInDetails(title, name, username, password) {
+  drawer(
+    title,
+    "Share these details privately. The password cannot be shown again.",
+    `${area("Sign-in details", "signInDetails", `${name}\nAddress: ${location.origin}\nUsername: ${username}\nPassword: ${password}`, 'id="sign-in-details" readonly rows="5"')}<div class="row mt">${button("Copy details", "sign-in-copy", "", "primary")}</div>`,
+    null,
+    null,
+  );
+}
+// "St. Mary's Hospital" becomes st-mary-s-hospital, or st-mary-s-hospital-2 when that is taken.
+function workspaceFor(name) {
+  const base = name.normalize("NFKD").toLowerCase().replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, "-").slice(0, 24).replace(/^-+|-+$/g, "") || "clinic";
+  const taken = new Set(state.tenants.map((t) => t.workspaceCode));
+  const start = base.length < 3 ? `${base}-clinic` : base;
+  let code = start;
+  for (let n = 2; taken.has(code); n++) code = `${start}-${n}`;
+  return code;
+}
+function tenantForm(id = "") {
+  const t = tenantById(id);
+  drawer(
+    t ? "Edit clinic" : "Add clinic",
+    t ? "The clinic's owner can also change its name and contact details." : "Creates the clinic and its owner login together.",
+    `<div class="form-stack">${field("Clinic or hospital name", "clinicName", t?.name || "", "text", 'required maxlength="200"')}<div class="form-grid">${select("Type", "clinicType", t && !t.clinicType ? [["", "Not set"], ...clinicTypes] : clinicTypes, t?.clinicType || (t ? "" : "Clinic"))}${field("Phone number", "phone", t?.phone || "", "tel", `${t ? "" : "required"} maxlength="30"`)}</div>${
+      t ? "" : `<div class="form-grid">${field("Owner name", "ownerName", "", "text", 'required maxlength="200" autocomplete="off"')}${field("Owner email (used to sign in)", "email", "", "email", 'required maxlength="200" autocomplete="off"')}</div>${passwordField("Owner password", 'minlength="14"')}`
+    }<div class="form-grid">${field("Login limit · empty for no limit", "loginLimit", t?.loginLimit || "", "number", 'min="1" max="9999" step="1"')}${field("Yearly renewal date", "renewalDate", t ? t.renewalDate || "" : nextYear(state.today), "date", 'min="2000-01-01" max="2100-12-31"')}</div>
+    <details class="tenant-more" ${t ? "open" : ""}><summary>More details · optional</summary><div class="form-stack">${t ? "" : field("Workspace ID · made from the name", "workspaceCode", "", "text", 'maxlength="30" autocomplete="off"')}${area("Address", "address", t?.address || "", 'maxlength="2000" rows="2"')}<div class="form-grid">${field("Pincode", "pincode", t?.pincode || "", "text", 'inputmode="numeric" maxlength="6"')}${field("GST number", "gstNumber", t?.gstNumber || "", "text", 'maxlength="15" autocomplete="off"')}</div>${area("Private notes · only you see these", "adminNotes", t?.adminNotes || "", 'maxlength="2000" rows="3"')}</div></details></div>`,
+    t ? "Save clinic" : "Create clinic",
+    async (data, key) => {
+      if (t) {
+        const changed = Object.fromEntries(Object.entries(data).filter(([name, value]) => value !== String((name === "clinicName" ? t.name : t[name]) ?? "")));
+        await mutate("tenant.update", { ...changed, tenantId: id }, key);
+        closeDrawer();
+        return notify("Clinic saved.");
+      }
+      await mutate("tenant.create", { ...data, workspaceCode: data.workspaceCode.trim() || workspaceFor(data.clinicName), confirmPassword: data.password }, key);
+      closeDrawer();
+      signInDetails("Clinic created", data.clinicName.trim(), data.email.trim().toLowerCase(), data.password);
+    },
+    true,
+  );
+  const form = $("#drawer-form"), code = $('[name="workspaceCode"]', form);
+  if (code)
+    form.elements.clinicName.addEventListener("input", (event) => {
+      code.placeholder = event.target.value.trim() ? workspaceFor(event.target.value) : "";
+    });
+}
+const tenantDateForm = (id) =>
+  simpleAction("Yearly renewal date", tenantById(id).name, `${field("Renewal date", "renewalDate", tenantById(id).renewalDate || nextYear(state.today), "date", 'required min="2000-01-01" max="2100-12-31"')}<div class="info-box mt">You get a reminder here from ${RENEWAL_NOTICE_DAYS} days before. The clinic is never blocked automatically.</div>`, "Save date", "tenant.update", { tenantId: id });
+const tenantLimitForm = (id) =>
+  simpleAction("Login limit", tenantById(id).name, `${field("Most active logins · empty for no limit", "loginLimit", tenantById(id).loginLimit || "", "number", 'min="1" max="9999" step="1"')}<div class="info-box mt">${plural(tenantById(id).staffCount, "login")} active now, the owner included. A lower limit stops new logins; it does not disable existing ones.</div>`, "Save limit", "tenant.update", { tenantId: id });
+function renewalForm(id) {
+  const t = tenantById(id);
+  // Continue from the old date when it is recent, so a late payment does not move the clinic's year.
+  let next = nextYear(t.renewalDate || state.today);
+  if (next <= state.today) next = nextYear(state.today);
+  simpleAction(
+    "Record renewal",
+    `${t.name} · current renewal date: ${dateDay(t.renewalDate) || "not set"}`,
+    `<div class="form-grid">${field("Paid on", "paidOn", state.today, "date", "required")}${field("Next renewal date", "renewedUntil", next, "date", 'required max="2100-12-31"')}${field("Amount received", "amount", "", "number", 'required min="0" max="99999999" step="0.01"')}${select("Payment method", "method", ["UPI", "Bank transfer", "Card", "Cash", "Other"])}${field("Reference · optional", "reference", "", "text", 'maxlength="200"', true)}</div><div class="info-box mt">This is your own record. The clinic does not see it, and no money is collected here.</div>`,
+    "Record renewal",
+    "tenant.renew",
+    { tenantId: id },
+  );
+}
+function loginPasswordForm(tenantId, userId) {
+  const t = tenantById(tenantId), login = t.logins.find((l) => l.userId === userId);
+  drawer(
+    "Reset password",
+    `${login.name} · ${login.username}`,
+    `<div class="form-stack">${passwordField("New password", login.role === "OWNER" ? 'minlength="14"' : "")}<div class="info-box">This person is signed out everywhere and must use the new password.</div></div>`,
+    "Reset password",
+    async (data, key) => {
+      await mutate("login.password", { tenantId, userId, newPassword: data.password, confirmPassword: data.password }, key);
+      closeDrawer();
+      signInDetails("Password reset", t.name, login.username, data.password);
+    },
+  );
+}
+function exportTenants() {
+  // A leading apostrophe stops a spreadsheet from running a name as a formula.
+  const cell = (value) => {
+    const text = String(value ?? "");
+    return `"${(/^[=+\-@\t\r]/.test(text) ? `'${text}` : text).replaceAll('"', '""')}"`;
+  };
+  const rows = [
+    ["Clinic", "Workspace ID", "Type", "Owner email", "Phone", "Status", "Created", "Renewal date", "Active logins", "Login limit", "Patients", "Appointments", "Bills", "Last active"],
+    ...shownTenants().map((t) => [t.name, t.workspaceCode, t.clinicType, t.ownerEmail, t.phone, t.status, localDate(toDate(t.createdAt)), t.renewalDate, t.staffCount, t.loginLimit, t.patientCount, t.appointmentCount, t.invoiceCount, t.lastActiveAt ? localDate(toDate(t.lastActiveAt)) : ""]),
+  ];
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(new Blob(["\ufeff" + rows.map((row) => row.map(cell).join(",")).join("\r\n")], { type: "text/csv" }));
+  link.download = `idea-hms-clinics-${state.today}.csv`;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
 }
 
 const queueNumber = (entry) => String(entry.tokenNumber).padStart(3, "0");
@@ -1355,7 +1545,7 @@ function render() {
     return route()[0] === "create-account" ? authViews.signUp() : renderLogin();
   }
   if (state.mode === "platform")
-    return platformPage(route()[0] === "tenants" ? "tenants" : "platform");
+    return route()[0] === "tenants" && route()[1] ? tenantPage(route()[1]) : tenantsPage();
   const [page = homePage(), id, tab, detail] = route();
   const requested = page === "history" ? "clinical" : page === "queue" ? "appointments" : page;
   if (
@@ -2553,7 +2743,7 @@ document.addEventListener("click", async (event) => {
         await api("workspace", { mode: id });
         billDraft = null;
         await refresh();
-        go(state.mode === "platform" ? "platform" : homePage());
+        go(state.mode === "platform" ? "tenants" : homePage());
         break;
       case "signup-link":
         drawer(
@@ -2564,15 +2754,55 @@ document.addEventListener("click", async (event) => {
           null,
         );
         break;
-      case "tenant-details": {
-        const tenant = state.tenants.find((t) => t.tenantId === id);
-        drawer(
-          tenant.name,
-          "Tenant clinic account",
-          `<dl class="detail-grid"><div class="detail"><dt>Workspace ID</dt><dd>${esc(tenant.workspaceCode)}</dd></div><div class="detail"><dt>Status</dt><dd>${pill(tenant.status)}</dd></div><div class="detail"><dt>Owner email</dt><dd>${esc(tenant.ownerEmail)}</dd></div><div class="detail"><dt>Phone</dt><dd>${esc(tenant.phone)}</dd></div><div class="detail"><dt>Created</dt><dd>${day(tenant.createdAt)}</dd></div><div class="detail"><dt>Staff accounts</dt><dd>${tenant.staffCount}</dd></div></dl>${tenant.statusReason ? `<div class="info-box mt">${esc(tenant.statusReason)}</div>` : ""}`,
-          null,
-          null,
-        );
+      case "tenant-tab":
+        tenantTab = id;
+        tenantsPage();
+        $(`[data-action="tenant-tab"][data-id="${id}"]`)?.focus();
+        break;
+      case "tenant-date":
+        tenantDateForm(id);
+        break;
+      case "tenant-limit":
+        tenantLimitForm(id);
+        break;
+      case "password-generate":
+        $('#drawer-form [name="password"]').value = newPassword();
+        break;
+      case "sign-in-copy": {
+        const box = $("#sign-in-details");
+        box.select();
+        // Browsers allow clipboard access only on HTTPS or localhost.
+        try {
+          await navigator.clipboard.writeText(box.value);
+          notify("Sign-in details copied.");
+        } catch {
+          notify("Press Ctrl+C or Cmd+C to copy the selected details.");
+        }
+        break;
+      }
+      case "tenant-new":
+        tenantForm();
+        break;
+      case "tenant-edit":
+        tenantForm(id);
+        break;
+      case "tenant-renew":
+        renewalForm(id);
+        break;
+      case "tenant-export":
+        exportTenants();
+        break;
+      case "login-password":
+        loginPasswordForm(...id.split(":"));
+        break;
+      case "login-disable":
+      case "login-enable": {
+        const [tenantId, userId] = id.split(":"),
+          enable = action === "login-enable",
+          login = tenantById(tenantId).logins.find((l) => l.userId === userId);
+        simpleAction(enable ? "Enable login" : "Disable login", `${login.name} · ${login.username}`,
+          `<div class="info-box">${enable ? "This person can sign in again with their existing password." : "This person loses access immediately. Their past records stay as they are."}</div>`,
+          enable ? "Enable login" : "Disable login", "login.status", { tenantId, userId, active: enable ? "Y" : "N" });
         break;
       }
       case "tenant-suspend":
@@ -2907,7 +3137,7 @@ document.addEventListener("click", async (event) => {
         simpleAction(
           "Clinic details",
           "These details appear on printed bills and receipts.",
-          `<div class="form-stack">${field("Clinic name", "name", state.clinic.name, "text", 'required maxlength="200"')}${field("Phone number", "phone", state.clinic.phone, "tel", 'maxlength="30"')}${select("Clinic type", "clinicType", [["", "Not set"], "Clinic", "Private Hospital", "TeleMedicine", "Private Labs", "Other"], state.clinic.clinicType || "")}${area("Clinic address", "address", state.clinic.address, 'maxlength="2000"')}${field("Pincode", "pincode", state.clinic.pincode || "", "text", 'inputmode="numeric" pattern="[1-9][0-9]{5}" maxlength="6" title="6-digit pincode"')}${field("GST number", "gstNumber", state.clinic.gstNumber || "", "text", 'pattern="[0-9]{2}[A-Za-z]{5}[0-9]{4}[A-Za-z][1-9A-Za-z][Zz][0-9A-Za-z]" maxlength="15" autocomplete="off" title="15-character GSTIN, e.g. 33ABCDE1234F1Z5"')}${area("Description", "description", state.clinic.description || "", 'maxlength="2000"')}${select("In-house pharmacy", "pharmacyEnabled", [["N","No · prescription only"],["Y","Yes · supply and bill medicines"]], state.clinic.pharmacyEnabled || "Y")}</div>`,
+          `<div class="form-stack">${field("Clinic name", "name", state.clinic.name, "text", 'required maxlength="200"')}${field("Phone number", "phone", state.clinic.phone, "tel", 'maxlength="30"')}${select("Clinic type", "clinicType", [["", "Not set"], ...clinicTypes], state.clinic.clinicType || "")}${area("Clinic address", "address", state.clinic.address, 'maxlength="2000"')}${field("Pincode", "pincode", state.clinic.pincode || "", "text", 'inputmode="numeric" pattern="[1-9][0-9]{5}" maxlength="6" title="6-digit pincode"')}${field("GST number", "gstNumber", state.clinic.gstNumber || "", "text", 'pattern="[0-9]{2}[A-Za-z]{5}[0-9]{4}[A-Za-z][1-9A-Za-z][Zz][0-9A-Za-z]" maxlength="15" autocomplete="off" title="15-character GSTIN, e.g. 33ABCDE1234F1Z5"')}${area("Description", "description", state.clinic.description || "", 'maxlength="2000"')}${select("In-house pharmacy", "pharmacyEnabled", [["N","No · prescription only"],["Y","Yes · supply and bill medicines"]], state.clinic.pharmacyEnabled || "Y")}</div>`,
           "Save clinic details",
           "clinic.save",
         );
@@ -2987,6 +3217,10 @@ document.addEventListener("input", (event) => {
     $("#account-results").innerHTML = accountRows(list);
     $("#account-count").textContent =
       `${list.length} ${list.length === 1 ? "account" : "accounts"}`;
+  }
+  if (event.target.id === "tenant-search") {
+    tenantQuery = event.target.value;
+    $("#tenant-results").innerHTML = tenantRows();
   }
   if (event.target.id === "patient-search") {
     patientQuery = event.target.value;

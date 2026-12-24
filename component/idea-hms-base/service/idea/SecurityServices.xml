@@ -56,6 +56,10 @@
       }
       def rows = ec.entity.find('idea.hms.Membership').condition('userId',ec.user.userId).condition('active','Y').disableAuthz().useCache(false).limit(2).list()
       if (rows.size() != 1 || !(rows[0].role in ['OWNER','RECEPTION','DOCTOR'])) throw new IllegalArgumentException('Your account does not have access to this clinic.')
+      if (rows[0].signedOutAt && ((ec.web?.sessionAttributes?.ideaSignedInAt ?: 0) as long) <= rows[0].signedOutAt.time) {
+        ec.web?.request?.setAttribute('ideaPublicError','Your password was reset. Sign in with the new one.')
+        throw new IllegalArgumentException('This session ended when the password was reset.')
+      }
       def tenants = ec.entity.find('idea.hms.Tenant').condition('organizationPartyId',rows[0].organizationPartyId).disableAuthz().useCache(false).list()
       if (tenants && tenants[0].status != 'Active') {
         ec.web?.request?.setAttribute('ideaPublicError','This clinic is suspended. Contact the Idea HMS administrator.')
