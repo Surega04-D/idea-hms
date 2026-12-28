@@ -185,6 +185,8 @@
       def prior = ec.entity.find('idea.hms.RequestKey').condition('organizationPartyId',org).condition('requestKey',requestKey).disableAuthz().one()
       if (prior) {
         if (prior.userId != ec.user.userId || prior.action != action || prior.payloadHash != digest) fail('This request key was already used for another operation.')
+        // Passwords are excluded from the fingerprint, so a retry cannot confirm the submitted password.
+        if (action in ['staff.create','password.change']) fail('This was already saved with the password entered the first time. Close this form and check before trying again.')
         result = [ok:true,id:prior.targetId,replayed:true]; return
       }
       def query = { String type ->

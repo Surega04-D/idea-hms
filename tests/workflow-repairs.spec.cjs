@@ -104,6 +104,7 @@ test.afterAll(async () => {
       .split("\n")
       .filter(Boolean);
     for (const table of [
+      "queue_entry",
       "visit_amendment",
       "allocation",
       "refund",
