@@ -2265,6 +2265,15 @@ body:not(.auth-page) :is(.app-shell, .drawer) :is(strong, b) {
 .bill-rx-directions > * { flex: 1 1 150px; width: auto; min-width: 0; }
 .bill-rx-row textarea { min-height: 42px; }
 .bill-rx-row input[readonly] { background: #eef3f7; }
+.prescription-template-form .bill-rx-row { gap: 12px; }
+.prescription-template-form .bill-rx-fields {
+  grid-template-columns: minmax(0, 1fr) 80px 40px;
+  align-items: end;
+}
+.prescription-template-form .bill-rx-fields input { min-width: 0; }
+.prescription-template-form .bill-rx-fields > .btn { font-size: 18px; }
+.prescription-template-actions { display: grid; justify-items: start; gap: 8px; }
+
 .bill-grand-total { display: grid; gap: 4px; }
 .bill-grand-total strong { font-size: 30px; line-height: 1.15; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .bill-compose-summary .payment-entry:only-child { border: 0; padding: 0; }

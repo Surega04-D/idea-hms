@@ -164,7 +164,9 @@ export function createClinicalWorkflow(b) {
     const times=['Once a day','Twice a day','Three times a day'];if(m.frequency&&!at&&!times.includes(m.frequency))times.push(m.frequency);
     const chosen=timed?'time':needed?'needed':m.frequency||'',showNeeded=needed||Boolean(m.asNeededFor);
     const option=(value,label)=>`<option value="${esc(value)}" ${value===chosen?'selected':''}>${esc(label)}</option>`;
-    return `<div class="bill-rx-row" data-row-id="${esc(m.rowId||crypto.randomUUID())}" ${m.fromBill?'data-from-bill="true"':''} data-service-id="${esc(m.serviceId||'')}" data-original-name="${esc(m.medicineName||'')}" data-strength="${esc(m.strength||'')}" data-dose="${esc(m.dose||'')}" data-duration="${esc(m.duration||'')}"><input type="hidden" data-rx-unit value="${esc(m.unit||'item')}"><div class="bill-rx-fields"><input data-rx-name aria-label="Prescription medicine" list="${template?'template':'bill'}-rx-options" value="${esc(m.medicineName||'')}" maxlength="200" placeholder="Medicine" ${m.fromBill?'readonly':''}><input data-rx-quantity aria-label="Prescribed quantity" type="number" min="0.01" max="10000" step="0.01" required value="${esc(m.quantity??1)}"><button class="btn small ghost" type="button" data-action="${template?'clinical-template-medicine-remove':'clinical-bill-medicine-remove'}" data-id="${esc(m.rowId||'')}" aria-label="Remove from prescription">×</button></div><div class="bill-rx-directions"><select data-rx-when aria-label="When to take">${option('','When to take')}${times.map(t=>option(t,t)).join('')}${option('time','At a set time…')}${option('needed','Only when needed…')}</select><input data-rx-at type="time" aria-label="Time to take" value="${esc(at)}" ${timed?'required':'hidden'}><input data-rx-needed aria-label="Only when needed for" list="${template?'template':'bill'}-rx-reasons" maxlength="200" placeholder="For, e.g. pain" value="${esc(m.asNeededFor||'')}" ${showNeeded?'required':'hidden'}><select data-rx-meal aria-label="Food timing · optional">${[['','Food: not specified'],['Before food','Before food'],['After food','After food'],['With food','With food']].map(([value,label])=>`<option value="${value}" ${value===(m.mealTiming||'')?'selected':''}>${label}</option>`).join('')}</select></div><textarea data-rx-instructions aria-label="Prescription instructions" maxlength="1000" rows="1" placeholder="Other instructions · optional">${esc(m.instructions||'')}</textarea><div class="bill-rx-supply">${template?'':rxSupply(m,draft)}</div></div>`;
+    const medicine = `<input data-rx-name aria-label="Prescription medicine" list="${template?'template':'bill'}-rx-options" value="${esc(m.medicineName||'')}" maxlength="200" placeholder="Medicine" ${m.fromBill?'readonly':''}>`;
+    const quantity = `<input data-rx-quantity aria-label="Prescribed quantity" type="number" min="0.01" max="10000" step="0.01" required value="${esc(m.quantity??1)}">`;
+    return `<div class="bill-rx-row" data-row-id="${esc(m.rowId||crypto.randomUUID())}" ${m.fromBill?'data-from-bill="true"':''} data-service-id="${esc(m.serviceId||'')}" data-original-name="${esc(m.medicineName||'')}" data-strength="${esc(m.strength||'')}" data-dose="${esc(m.dose||'')}" data-duration="${esc(m.duration||'')}"><input type="hidden" data-rx-unit value="${esc(m.unit||'item')}"><div class="bill-rx-fields">${template ? `<label>Medicine${medicine}</label><label>Qty${quantity}</label>` : medicine+quantity}<button class="btn small ghost" type="button" data-action="${template?'clinical-template-medicine-remove':'clinical-bill-medicine-remove'}" data-id="${esc(m.rowId||'')}" aria-label="Remove from prescription">×</button></div><div class="bill-rx-directions"><select data-rx-when aria-label="When to take">${option('','When to take')}${times.map(t=>option(t,t)).join('')}${option('time','At a set time…')}${option('needed','Only when needed…')}</select><input data-rx-at type="time" aria-label="Time to take" value="${esc(at)}" ${timed?'required':'hidden'}><input data-rx-needed aria-label="Only when needed for" list="${template?'template':'bill'}-rx-reasons" maxlength="200" placeholder="For, e.g. pain" value="${esc(m.asNeededFor||'')}" ${showNeeded?'required':'hidden'}><select data-rx-meal aria-label="Food timing · optional">${[['','Food: not specified'],['Before food','Before food'],['After food','After food'],['With food','With food']].map(([value,label])=>`<option value="${value}" ${value===(m.mealTiming||'')?'selected':''}>${label}</option>`).join('')}</select></div><textarea data-rx-instructions aria-label="Prescription instructions" maxlength="1000" rows="1" placeholder="Other instructions · optional">${esc(m.instructions||'')}</textarea><div class="bill-rx-supply">${template?'':rxSupply(m,draft)}</div></div>`;
   }
   function careNoteEditor(draft) {
     const care=draft.care||{};
@@ -196,16 +198,30 @@ export function createClinicalWorkflow(b) {
     const lists=templates();
     return `<div class="sop-section form-stack">${lists.length?`${select('Prescription template','prescriptionTemplate',[['','Choose by treatment / template name'],...lists.map(t=>[t.templateId,t.name])],'')}<div class="row">${button('Add to prescription','clinical-template-apply','','small')}${button('Manage templates','clinical-templates','','small ghost')}</div>`:`<div class="between"><span class="muted small">Reuse medicines with a named template.</span>${button('Create template','clinical-template-new','','small')}</div>`}<p class="muted small">Adds medicines only. Review for this patient before saving.</p></div>`;
   }
+  function templateListContent() {
+    return templates().map((template) => `<section class="sop-section mb"><strong>${esc(template.name)}</strong><p class="muted small">${esc(parse(template.medicationsJson).map((medicine) => medicine.medicineName).join(', '))}</p><div class="row">${button('Edit','clinical-template-edit',template.templateId,'small')}${button('Archive','clinical-template-archive',template.templateId,'small ghost')}</div></section>`).join('') || '<p class="muted">No templates yet. Create your first medicine list.</p>';
+  }
   async function templateList() {
     if(!b.canManage('clinical'))throw new Error('Clinical Manage access is required.');
     if($('#bill-form'))b.captureBillDraft();
     await b.refresh();
-    b.drawer('Prescription templates','Name each list for its treatment. Select it in Prescription while billing.',`<div class="between mb"><p class="muted small">Medicine lists shared within this clinic.</p>${button('Create template','clinical-template-new','','small primary','plus')}</div>${templates().map(t=>`<section class="sop-section mb"><strong>${esc(t.name)}</strong><p class="muted small">${esc(parse(t.medicationsJson).map(m=>m.medicineName).join(', '))}</p><div class="row">${button('Edit','clinical-template-edit',t.templateId,'small')}${button('Archive','clinical-template-archive',t.templateId,'small ghost')}</div></section>`).join('')||'<p class="muted">No templates yet. Create your first medicine list.</p>'}`,'',null);
+    b.drawer('Prescription templates','Name each list for its treatment. Select it in Prescription while billing.',`<div class="between mb">${button('Create template','clinical-template-new','','small primary','plus')}</div>${templateListContent()}`,'',null);
   }
   function templateForm(template=null) {
     if(!b.canManage('clinical'))throw new Error('Clinical Manage access is required.');
     if($('#bill-form'))b.captureBillDraft();
-    b.drawer(template?'Edit prescription template':'Create prescription template','Choose a name for the treatment and add the medicines you want to reuse.',`${field('Template name / treatment','templateName',template?.name||'','text','required maxlength="100" placeholder="Enter your own treatment name"')}<datalist id="template-rx-options">${(b.state.prescribingMedicines||[]).map(m=>`<option value="${esc(m.name)}"></option>`).join('')}</datalist><datalist id="template-rx-reasons"><option value="Pain"></option><option value="Fever"></option><option value="Swelling"></option></datalist><div class="bill-rx-fields muted small"><span>Medicine</span><span>Qty</span><span></span></div><div id="template-rx-rows">${(template?parse(template.medicationsJson):[{}]).map(m=>billMedicine({...m,rowId:crypto.randomUUID()},{},true)).join('')}</div>${button('Add medicine','clinical-template-medicine-add','','small','plus')}<p class="muted small">No prices needed. Review the prescription for each patient. Saving a template does not add a treatment charge or supply stock.</p>`,'Save template',async(data,key)=>{
+    const medicines = template ? parse(template.medicationsJson) : [{}];
+    const body = `<div class="form-stack prescription-template-form">
+      ${field('Template name / treatment','templateName',template?.name||'','text','required maxlength="100" placeholder="Enter your own treatment name"')}
+      <datalist id="template-rx-options">${(b.state.prescribingMedicines||[]).map(m=>`<option value="${esc(m.name)}"></option>`).join('')}</datalist>
+      <datalist id="template-rx-reasons"><option value="Pain"></option><option value="Fever"></option><option value="Swelling"></option></datalist>
+      <div id="template-rx-rows">${medicines.map(m=>billMedicine({...m,rowId:crypto.randomUUID()},{},true)).join('')}</div>
+      <div class="prescription-template-actions">
+        ${button('Add medicine','clinical-template-medicine-add','','small','plus')}
+        <p class="muted small">No medicine prices needed.</p>
+      </div>
+    </div>`;
+    b.drawer(template?'Edit prescription template':'Create prescription template','Save a medicine list to reuse while billing.',body,'Save template',async(data,key)=>{
       const medications=readPrescriptionRows($('#drawer-form'));
       await b.mutate('prescription.template.save',{...(template?{templateId:template.templateId,revision:template.revision}:{}),name:data.templateName,medications},key);
       b.closeDrawer();b.render();b.notify('Prescription template saved.');
@@ -309,7 +325,10 @@ export function createClinicalWorkflow(b) {
       await b.refresh();const template=templates().find(t=>t.templateId===id);if(!template)throw new Error('Template no longer available.');templateForm(template);
     }else if(action==='clinical-template-archive'){
       const template=templates().find(t=>t.templateId===id);if(!template)throw new Error('Template no longer available.');
-      await b.mutate('prescription.template.archive',{templateId:id,revision:template.revision});await templateList();b.notify('Template archived. Saved patient prescriptions stay unchanged.');
+      const inDrawer = Boolean(el.closest('.drawer'));
+      await b.mutate('prescription.template.archive',{templateId:id,revision:template.revision});
+      if(inDrawer)await templateList();
+      b.notify('Template archived. Saved patient prescriptions stay unchanged.');
     }else if(action==='clinical-template-apply'){
       el.disabled=true;try{await applyTemplate();}finally{if(el.isConnected)el.disabled=false;}
     }
@@ -388,5 +407,5 @@ export function createClinicalWorkflow(b) {
       }catch(error){input.checked=false;b.notify(error.message);}
     });
   }
-  return {templateTools,healthForm,readHealth,healthView,editor,readRows,bindEditor,visitDetails,prescription,pending,supplyEditor,careNoteEditor,clinicianPicker,updateTags,linkMedicine,unlinkMedicine,billOnlyHistory,billingHistoryCard,prescriptionHistoryCard,filesHistory,readBillCare,updateBillSources,handle,bindBill,pharmacy};
+  return {templateTools,templateListContent,healthForm,readHealth,healthView,editor,readRows,bindEditor,visitDetails,prescription,pending,supplyEditor,careNoteEditor,clinicianPicker,updateTags,linkMedicine,unlinkMedicine,billOnlyHistory,billingHistoryCard,prescriptionHistoryCard,filesHistory,readBillCare,updateBillSources,handle,bindBill,pharmacy};
 }
