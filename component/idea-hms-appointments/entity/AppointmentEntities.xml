@@ -30,6 +30,7 @@
     <field name="reason" type="text-medium"/>
     <field name="appointmentId" type="id"/>
     <field name="tokenNumber" type="number-integer"/>
+    <field name="priorityOrder" type="number-integer"/>
     <field name="completionNote" type="text-medium"/>
     <field name="status" type="text-short" default="'Waiting'"/>
     <field name="arrivedAt" type="date-time"/>

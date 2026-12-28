@@ -158,6 +158,11 @@ test("reception registers a patient, gives a token and calls the next patient",a
   let state=await clinic.api.state();const item=state.queue.find(q=>q.patientId===state.patients.find(p=>p.name==="QA queue walk-in").patientId);
   expect(state.patients.find(p=>p.patientId===item.patientId)).toMatchObject({sex:"Female",address:"QA full patient address"});
   expect(Number(item.tokenNumber)).toBe(1);expect(item.status).toBe("Waiting");expect(item.arrivedAt).toBeTruthy();
+  const waiting=page.locator("#queue-waiting");
+  await expect(waiting.locator("tbody tr")).toHaveCount(1);
+  await waiting.getByRole("button",{name:"Move to front",exact:true}).click();
+  await expect(waiting.getByText("Urgent",{exact:true})).toBeVisible();
+  await expect(waiting.getByRole("button",{name:"Undo priority",exact:true})).toBeVisible();
   await page.getByRole("button",{name:"Call next",exact:true}).click();
   await expect(page.locator("#queue-current")).toContainText("QA queue walk-in");
   expect((await entry(item.queueEntryId)).calledAt).toBeTruthy();
@@ -212,14 +217,61 @@ test("one clinic queue uses arrival order and serializes simultaneous calls",asy
   ok(await clinic.api.action("queue.finish",{queueEntryId:second}));
 });
 
+test("urgent patients move ahead of the waiting queue and can return to arrival order",async({page})=>{
+  const names=["QA patient already called","QA patient waiting first","QA patient moved by mistake","QA urgent patient"];
+  const ids=[];
+  for(const name of names) ids.push(ok(await clinic.api.action("queue.join",{patientId:await createPatient(name)})).id);
+  const [current,first,undo,urgent]=ids;
+  const before=await entry(urgent);
+  expect(ok(await clinic.api.action("queue.callNext",{queueDate})).id).toBe(current);
+  const key=crypto.randomUUID(), payload={queueEntryId:urgent};
+  ok(await clinic.api.action("queue.moveToFront",payload,key));
+  denied(await clinic.api.action("queue.moveToFront",{queueEntryId:current}));
+
+  await page.context().addCookies((await clinic.api.context.storageState()).cookies);
+  await page.goto(`${baseURL}/#/queue`);
+  const rows=page.locator("#queue-waiting tbody tr");
+  const priorityRow=page.locator(`[data-queue-id="${undo}"]`);
+  await expect(rows.first()).toContainText(names[3]);
+  await priorityRow.getByRole("button",{name:"Move to front",exact:true}).click();
+  await expect(rows.first()).toContainText(names[2]);
+  await expect(rows.first()).toContainText("Urgent");
+  expect((await clinic.api.action("queue.moveToFront",payload,key)).replayed).toBe(true);
+  await page.reload();
+  await expect(rows.first()).toContainText(names[2]);
+  await expect(page.locator("#queue-current")).toContainText(names[0]);
+  await expect(page.getByRole("button",{name:"Call next",exact:true})).toHaveCount(0);
+  await priorityRow.getByRole("button",{name:"Undo priority",exact:true}).click();
+  await expect(rows.first()).toContainText(names[3]);
+  await expect(rows.nth(1)).toContainText(names[1]);
+  await expect(rows.nth(2)).toContainText(names[2]);
+  expect(await entry(urgent)).toMatchObject({tokenNumber:before.tokenNumber,arrivedAt:before.arrivedAt,status:"Waiting"});
+
+  await page.setViewportSize({width:390,height:844});
+  await expect(rows.first().getByRole("button",{name:"Undo priority",exact:true})).toBeVisible();
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+  await page.getByRole("button",{name:"Done",exact:true}).click();
+  await page.getByRole("button",{name:"Call next",exact:true}).click();
+  await expect(page.locator("#queue-current")).toContainText(names[3]);
+  denied(await clinic.api.action("queue.clearPriority",payload));
+  await page.getByRole("button",{name:"Done",exact:true}).click();
+  await expect(page.getByRole("button",{name:"Call next",exact:true})).toBeEnabled();
+  for(const id of [first,undo]){
+    expect(ok(await clinic.api.action("queue.callNext",{queueDate})).id).toBe(id);
+    ok(await clinic.api.action("queue.finish",{queueEntryId:id}));
+  }
+});
+
 test("token allocation and registration are atomic, and stale/foreign tokens cannot be changed",async()=>{
   const p=await createPatient("QA concurrent arrival");
   const joined=await Promise.all([clinic.api.action("queue.join",{patientId:p}),clinic.api.action("queue.join",{patientId:p})]);
   expect(joined[0].id).toBe(joined[1].id);
   const id=ok(joined[0]).id;
+  const foreign=await tenant("b");denied(await foreign.api.action("queue.join",{patientId:p}));
+  denied(await foreign.api.action("queue.moveToFront",{queueEntryId:id}));
+  expect((await entry(id)).priorityOrder??null).toBeNull();
   ok(await clinic.api.action("queue.cancel",{queueEntryId:id}));
   denied(await clinic.api.action("queue.cancel",{queueEntryId:id}));
-  const foreign=await tenant("b");denied(await foreign.api.action("queue.join",{patientId:p}));
   denied(await foreign.api.action("queue.finish",{queueEntryId:id}));
   const foreignPatient=ok(await foreign.api.action("patient.save",{name:"QA daily reset",phone:"0000000000",birthDate:"1990-01-01",sex:"Unknown"})).id;
   const yesterday=ok(await foreign.api.action("queue.join",{patientId:foreignPatient})).id;
@@ -230,6 +282,7 @@ test("token allocation and registration are atomic, and stale/foreign tokens can
   const oldPatient=await createPatient("QA yesterday"), old=ok(await clinic.api.action("queue.join",{patientId:oldPatient})).id;
   sql(`UPDATE queue_entry SET queue_date=queue_date-1 WHERE organization_party_id=${q(clinic.org)} AND queue_entry_id=${q(old)}`);
   denied(await clinic.api.action("queue.finish",{queueEntryId:old}));
+  denied(await clinic.api.action("queue.moveToFront",{queueEntryId:old}));
   expect((await clinic.api.state()).queue.some(q=>q.queueEntryId===old)).toBe(false);
   const registration={name:"QA replay registration",phone:"0000000000",birthDate:"1990-01-01",sex:"Unknown"}, registerKey=crypto.randomUUID();
   const beforeRegister=await clinic.api.state();
@@ -255,6 +308,9 @@ test("queue management follows appointment permissions and does not expose billi
   denied(await reader.action("queue.join",{patientId:p}));denied(await reader.action("queue.callNext",{queueDate}));
   denied(await reception.action("queue.register",{name:"QA forbidden registration",phone:"0000000000",birthDate:"1990-01-01",sex:"Unknown"}));
   const id=ok(await reception.action("queue.join",{patientId:p})).id;
+  denied(await reader.action("queue.moveToFront",{queueEntryId:id}));
+  denied(await reader.action("queue.clearPriority",{queueEntryId:id}));
+  ok(await reception.action("queue.moveToFront",{queueEntryId:id}));
   const state=await reader.state();expect(state.queue.some(q=>q.queueEntryId===id)).toBe(true);expect(state.visits).toEqual([]);expect(state.invoices).toEqual([]);
   ok(await clinic.api.action("staff.update",{userId:manageId,displayName:"QA queue receptionist",role:"RECEPTION",permissions:["patients.view"]}));
   denied(await reception.action("queue.callNext",{queueDate}));expect((await reception.state()).queue).toEqual([]);

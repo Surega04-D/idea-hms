@@ -1,0 +1,3 @@
+BEGIN;
+ALTER TABLE queue_entry ADD COLUMN IF NOT EXISTS priority_order NUMERIC(20,0);
+COMMIT;

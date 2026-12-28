@@ -879,17 +879,31 @@ function queueCompleted(entries) {
   if(!completed.length)return '';
   return `<section class="card mt" id="queue-completed"><div class="card-head"><h2>Completed today (${completed.length})</h2><a class="text-btn" href="#/queue/records">All queue records</a></div><div class="table-wrap"><table><thead><tr><th>Token</th><th>Patient / reason</th><th>Finished</th><th>Total time</th></tr></thead><tbody>${completed.map(entry=>`<tr><td class="mono">${queueNumber(entry)}</td><td>${queueRecordPatient(entry)}</td><td>${esc(time(entry.finishedAt))}</td><td>${queueTime(entry,'total')}</td></tr>`).join('')}</tbody></table></div></section>`;
 }
+function queueWaitingPatient(entry, index, manage) {
+  const p = patient(entry.patientId);
+  const urgent = entry.priorityOrder > 0;
+  const move = manage && (!urgent || index > 0)
+    ? button("Move to front", "queue-prioritize", entry.queueEntryId, "small")
+    : "";
+  const undo = manage && urgent ? button("Undo priority", "queue-priority-undo", entry.queueEntryId, "small ghost") : "";
+  const priority = urgent ? '<span class="pill amber">Urgent</span>' : "";
+  return `${patientName(p)}<p class="muted small">${esc(p.phone)}</p><div class="row gap-top-5">${priority}${move}${undo}</div>`;
+}
 function queuePage() {
   if (route()[1] === "records") return queueRecordsPage();
   const entries = [...(state.queue || [])].sort((a,b) => Number(a.tokenNumber)-Number(b.tokenNumber));
-  const waiting = entries.filter((entry) => entry.status === "Waiting");
+  const waiting = entries.filter((entry) => entry.status === "Waiting").sort((a,b) =>
+    (Number(b.priorityOrder || 0) - Number(a.priorityOrder || 0)) ||
+    (Number(toDate(a.arrivedAt)) - Number(toDate(b.arrivedAt))) ||
+    (Number(a.tokenNumber) - Number(b.tokenNumber))
+  );
   const current = entries.find((entry) => entry.status === "Called");
   const manage = canManage("appointments");
   if(queueCompletionDraft.entryId!==current?.queueEntryId||queueCompletionDraft.userId!==state.user.userId)queueCompletionDraft={entryId:current?.queueEntryId,userId:state.user.userId,note:""};
   const wait = (entry) => queueTime(entry,'wait');
-  layout(`${heading("Queue", `${day(state.queueDate + "T12:00:00+05:30")} · Patients are called in arrival order.`, manage ? button("Add patient", "queue-add", "", "primary", "plus") : "")}${queueTabs()}
+  layout(`${heading("Queue", `${day(state.queueDate + "T12:00:00+05:30")} · Urgent patients can move to the front.`, manage ? button("Add patient", "queue-add", "", "primary", "plus") : "")}${queueTabs()}
     <section class="card queue-current" id="queue-current" aria-live="polite"><div class="card-head"><h2>Now calling</h2>${!current && manage ? `<button type="button" class="btn primary" data-action="queue-next" ${waiting.length ? "" : "disabled"}>Call next</button>` : ""}</div><div class="card-body">${current ? `<div class="queue-current-patient"><strong class="queue-token">${queueNumber(current)}</strong><div><h2>${esc(patient(current.patientId).name)}</h2><p class="muted">${esc(patient(current.patientId).phone)} · Arrived ${esc(time(current.arrivedAt))}</p><p class="muted small">Called ${esc(time(current.calledAt))} · Waited ${wait(current)}</p><p class="small"><strong>Reason for visit:</strong></p>${queueReasonView(current,manage)}<p class="muted small">After call: ${queueTime(current,'after')}</p>${manage?field('Completion note · optional','queueCompletionNote',queueCompletionDraft.note,'text','id="queue-completion-note" maxlength="1000" placeholder="After the visit, e.g. consultation completed"'):''}</div>${manage ? `<div class="row">${button("Not here", "queue-skip", current.queueEntryId, "small ghost")}${button("Done", "queue-done", current.queueEntryId, "primary", "check")}</div>` : ""}</div>` : '<p class="muted">No patient is being called.</p>'}</div></section>
-    <section class="card mt" id="queue-waiting"><div class="card-head"><h2>Waiting (${waiting.length})</h2></div>${waiting.length ? `<div class="table-wrap"><table><thead><tr><th>Token</th><th>Patient</th><th>Reason for visit</th><th>Arrived</th><th>Waiting</th></tr></thead><tbody>${waiting.map((entry) => `<tr data-queue-id="${esc(entry.queueEntryId)}"><td class="strong mono">${queueNumber(entry)}</td><td>${patientName(patient(entry.patientId))}<p class="muted small">${esc(patient(entry.patientId).phone)}</p></td><td>${queueReasonView(entry,manage)}</td><td>${esc(time(entry.arrivedAt))}</td><td>${wait(entry)}</td></tr>`).join("")}</tbody></table></div>` : '<div class="card-body muted">No patients waiting.</div>'}</section>
+    <section class="card mt" id="queue-waiting"><div class="card-head"><h2>Waiting (${waiting.length})</h2></div>${waiting.length ? `<div class="table-wrap"><table><thead><tr><th>Token</th><th>Patient</th><th>Reason for visit</th><th>Arrived</th><th>Waiting</th></tr></thead><tbody>${waiting.map((entry, index) => `<tr data-queue-id="${esc(entry.queueEntryId)}"><td class="strong mono">${queueNumber(entry)}</td><td>${queueWaitingPatient(entry,index,manage)}</td><td>${queueReasonView(entry,manage)}</td><td>${esc(time(entry.arrivedAt))}</td><td>${wait(entry)}</td></tr>`).join("")}</tbody></table></div>` : '<div class="card-body muted">No patients waiting.</div>'}</section>
 ${queueCompleted(entries)}`, "queue");
 }
 function queueTabs() {
@@ -2908,14 +2922,23 @@ document.addEventListener("click", async (event) => {
       case "queue-next":
       case "queue-done":
       case "queue-skip":
+      case "queue-prioritize":
+      case "queue-priority-undo":
         if (queueSaving) break;
         queueSaving = true;
         el.disabled = true;
         try {
-          const operation = {"queue-next":"queue.callNext", "queue-done":"queue.finish", "queue-skip":"queue.skip"}[action];
-          const out = await mutate(operation, action === "queue-next" ? {queueDate:state.queueDate} : {queueEntryId:id,...(action==="queue-done"?{completionNote:queueCompletionDraft.entryId===id?queueCompletionDraft.note:""}:{})});
+          const operations = {
+            "queue-next":"queue.callNext", "queue-done":"queue.finish", "queue-skip":"queue.skip",
+            "queue-prioritize":"queue.moveToFront", "queue-priority-undo":"queue.clearPriority"
+          };
+          const out = await mutate(operations[action], action === "queue-next" ? {queueDate:state.queueDate} : {queueEntryId:id,...(action==="queue-done"?{completionNote:queueCompletionDraft.entryId===id?queueCompletionDraft.note:""}:{})});
           const token = state.queue.find((entry) => entry.queueEntryId === out.id);
-          if (token) notify(`Token ${queueNumber(token)} ${token.status === "Called" ? "called" : token.status === "Skipped" ? "skipped" : "completed"}.`);
+          const messages = {
+            "queue-next":"called", "queue-done":"completed", "queue-skip":"skipped",
+            "queue-prioritize":"moved to the front", "queue-priority-undo":"returned to arrival order"
+          };
+          if (token) notify(`Token ${queueNumber(token)} ${messages[action]}.`);
         } finally {
           queueSaving = false;
           if (el.isConnected) el.disabled = false;

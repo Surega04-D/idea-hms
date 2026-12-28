@@ -7,7 +7,7 @@ In **Clinic settings**, add the clinic and staff details. Set **In-house pharmac
 ## Reception: before the consultation
 
 1. Register or select the patient.
-2. Add the patient's **Reason for visit** if known, such as consultation or follow-up. Appointment arrivals copy the booking reason automatically. Give a token, then **Call next** when it is their turn.
+2. Add the patient's **Reason for visit** if known, such as consultation or follow-up. Appointment arrivals copy the booking reason automatically. Give a token, then **Call next** when it is their turn. For an urgent waiting patient, choose **Move to front**. They keep their token and are called next after the current patient. Use **Undo priority** to return them to arrival order.
 3. Use **Done** after the patient finishes, or **Not here** if absent. A short **Completion note** is optional; write it after the visit if needed. **Completed today** keeps finished patients visible.
 4. Open **Records** to choose a date or status and see the reason, optional completion note, status, arrival/finished times and total time. Open **Details** only when you need calling and waiting times. These are queue timings; calling a patient is not proof that the consultation started.
 
@@ -45,4 +45,4 @@ Open the patient and choose the clearly named history view:
 - Need to correct an old care note? Choose **Add amendment**. The original stays visible.
 - A bill cancellation changes the account, not the record of care already given.
 
-If you use the queue, reception gives a token and calls patients in arrival order. Saving billed care finishes that patient’s called token automatically.
+If you use the queue, saving billed care finishes that patient’s called token automatically.

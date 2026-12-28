@@ -34,7 +34,7 @@
       def appointments = has('appointments.view') ? appointmentRecords.collect { clean(it,['appointmentId','patientId','doctorUserId','startsAt','endsAt','reason','status']) } : []
       def queueNow=ec.user.nowTimestamp
       def queueDate=java.sql.Date.valueOf(queueNow.toLocalDateTime().toLocalDate())
-      def queueFields=['queueEntryId','patientId','queueDate','tokenNumber','arrivalType','appointmentId','reason','completionNote','status','arrivedAt','calledAt','finishedAt']
+      def queueFields=['queueEntryId','patientId','queueDate','tokenNumber','priorityOrder','arrivalType','appointmentId','reason','completionNote','status','arrivedAt','calledAt','finishedAt']
       def readQueue = { day -> has('appointments.view') ? ec.entity.find('idea.hms.QueueEntry').condition('organizationPartyId',org).condition('queueDate',day).disableAuthz().useCache(false).list().collect { clean(new LinkedHashMap(it),queueFields) } : [] }
       def queue=readQueue(queueDate)
       def recordDay=queueDate
@@ -168,7 +168,7 @@
       def actionPermissions=[
         'prescription.template.save':'clinical.manage','prescription.template.archive':'clinical.manage',
         'patient.save':'patients.manage',
-        'appointment.book':'appointments.manage','appointment.reschedule':'appointments.manage','appointment.status':'appointments.manage','queue.reason':'appointments.manage','queue.join':'appointments.manage','queue.register':'appointments.manage','queue.callNext':'appointments.manage','queue.finish':'appointments.manage','queue.skip':'appointments.manage','queue.cancel':'appointments.manage',
+        'appointment.book':'appointments.manage','appointment.reschedule':'appointments.manage','appointment.status':'appointments.manage','queue.reason':'appointments.manage','queue.join':'appointments.manage','queue.register':'appointments.manage','queue.callNext':'appointments.manage','queue.moveToFront':'appointments.manage','queue.clearPriority':'appointments.manage','queue.finish':'appointments.manage','queue.skip':'appointments.manage','queue.cancel':'appointments.manage',
         'attachment.save':'clinical.manage','attachment.archive':'clinical.manage','visit.billDismiss':'billing.manage','visit.start':'clinical.manage','visit.save':'clinical.manage','visit.amend':'clinical.manage','bill.care.amend':'clinical.manage',
         'service.save':'treatments.manage','service.status':'treatments.manage','medicine.save':'medicines.manage','medicine.status':'medicines.manage','medicine.stock.add':'medicines.manage',
         'charge.create':'billing.manage','charge.cancel':'billing.manage',
@@ -576,11 +576,27 @@
           token.reason=queueReason(payload.reason);token.update();target=token.queueEntryId
           break
         }
+        case 'queue.moveToFront':
+        case 'queue.clearPriority': {
+          def token=get('QueueEntry','queueEntryId',payload.queueEntryId)
+          if (token.queueDate != today || token.status != 'Waiting') fail('You can only change priority for patients waiting in today’s queue.')
+          if (action == 'queue.moveToFront') {
+            // Clinic writes share a lock, so moves cannot assign the same rank.
+            def highest=todayQueue().findAll { it.status == 'Waiting' }.collect { it.priorityOrder ?: 0 }.max()
+            token.priorityOrder=(highest ?: 0)+1
+          } else {
+            token.priorityOrder=null
+          }
+          token.update(); target=token.queueEntryId
+          break
+        }
         case 'queue.callNext': {
           if (payload.queueDate != today.toString()) fail('The queue date changed. Refresh before calling the next patient.')
           def entries=todayQueue()
           if (entries.any { it.status == 'Called' }) fail('Finish or skip the current token before calling another patient.')
-          def next=entries.findAll { it.status == 'Waiting' }.sort { a,b -> (a.arrivedAt <=> b.arrivedAt) ?: (a.tokenNumber <=> b.tokenNumber) }.find()
+          def next=entries.findAll { it.status == 'Waiting' }.sort { a,b ->
+            ((b.priorityOrder ?: 0) <=> (a.priorityOrder ?: 0)) ?: (a.arrivedAt <=> b.arrivedAt) ?: (a.tokenNumber <=> b.tokenNumber)
+          }.find()
           if (!next) fail('No patients are waiting.')
           next.status='Called'; next.calledAt=now; next.update(); target=next.queueEntryId
           break
