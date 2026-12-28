@@ -2243,7 +2243,7 @@ body:not(.auth-page) :is(.app-shell, .drawer) :is(strong, b) {
 .bill-clinician { padding: 14px 0; }
 .bill-treatment-care { display: grid; gap: 12px; }
 .bill-treatment-care textarea { min-height: 88px; }
-#bill-rx-rows { display: grid; gap: 14px; }
+#bill-rx-rows, #template-rx-rows { display: grid; gap: 14px; }
 .bill-rx-row { display: grid; gap: 8px; }
 .bill-rx-row + .bill-rx-row { border-top: 1px solid var(--line); padding-top: 14px; }
 .bill-rx-fields { display: grid; grid-template-columns: minmax(0, 1fr) 80px 36px; gap: 8px; align-items: center; }

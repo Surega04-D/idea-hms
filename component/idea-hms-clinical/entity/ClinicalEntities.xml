@@ -1,4 +1,16 @@
 <entities>
+  <entity entity-name="PrescriptionTemplate" package="idea.hms">
+    <field name="templateId" type="id" is-pk="true"/>
+    <field name="organizationPartyId" type="id"/>
+    <field name="name" type="text-medium"/>
+    <field name="medicationsJson" type="text-long"/>
+    <field name="active" type="text-indicator" default="'Y'"/>
+    <field name="revision" type="number-integer" default="1"/>
+    <field name="createdBy" type="id"/>
+    <field name="createdAt" type="date-time"/>
+    <field name="updatedAt" type="date-time"/>
+    <index name="IDEA_RX_TEMPLATE_ORG"><index-field name="organizationPartyId"/><index-field name="active"/></index>
+  </entity>
   <entity entity-name="Visit" package="idea.hms">
     <field name="visitId" type="id" is-pk="true"/>
     <field name="organizationPartyId" type="id"/>

@@ -24,6 +24,14 @@ The clinician records care notes and prescriptions after examination. Reception 
 
 The same steps work for a general consultation, physiotherapy session, dressing or dental treatment. Dentists can use the optional area / site for a tooth number.
 
+## Reuse a prescription medicine list
+
+1. Open **Clinical history → Prescription templates → Create template**. Enter your own **Template name / treatment**, add medicines, quantities and any prescribed timing or instructions, then **Save template**. No medicine price is required.
+2. While billing, open **Prescription**, choose the named **Prescription template**, then **Add to prescription**.
+3. Review and adjust for this patient, then **Save bill**. Medicines are added to the prescription only; treatment charges and clinic supply remain your choice. Existing prescription entries stay in place.
+
+Use **Manage templates** while billing to edit or archive a list. Changing a template does not change prescriptions already saved for patients. Template management requires Clinical Manage access.
+
 ## Next visit
 
 Open the patient and choose the clearly named history view:

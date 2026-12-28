@@ -166,6 +166,7 @@
       if (member.organizationPartyId != org) fail('Your clinic access changed. Sign in again.')
       role=member.role
       def actionPermissions=[
+        'prescription.template.save':'clinical.manage','prescription.template.archive':'clinical.manage',
         'patient.save':'patients.manage',
         'appointment.book':'appointments.manage','appointment.reschedule':'appointments.manage','appointment.status':'appointments.manage','queue.join':'appointments.manage','queue.register':'appointments.manage','queue.callNext':'appointments.manage','queue.finish':'appointments.manage','queue.skip':'appointments.manage','queue.cancel':'appointments.manage',
         'attachment.save':'clinical.manage','attachment.archive':'clinical.manage','visit.billDismiss':'billing.manage','visit.start':'clinical.manage','visit.save':'clinical.manage','visit.amend':'clinical.manage','bill.care.amend':'clinical.manage',
@@ -520,6 +521,11 @@
       }
       String target
       switch (action) {
+        case 'prescription.template.save':
+        case 'prescription.template.archive': {
+          target=ec.service.sync().name('idea.PrescriptionTemplateServices.save#Template').parameters([payload:payload,archive:action=='prescription.template.archive']).call().templateId
+          break
+        }
         case 'queue.register':
         case 'patient.save': {
           if (action == 'queue.register' && payload.patientId) fail('Choose an existing patient with Add patient instead.')
