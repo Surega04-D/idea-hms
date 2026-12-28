@@ -208,28 +208,42 @@ test("disabled doctors retain clinical authorship without regaining access or bo
   await expect(page.locator("#booking-doctor")).not.toContainText(name);
 });
 
-test("staff creation preserves the submitted password including surrounding spaces", async () => {
+async function expectRejectedLogin(username, secret) {
+  const context = await request.newContext({ baseURL });
+  contexts.push(context);
+  const session = await (await context.get("/session")).json();
+  const response = await postWithRateLimit(context, "/login", {
+    data: { username, password: secret },
+    headers: { "X-CSRF-Token": session.csrf },
+  });
+  expect(response.status()).toBe(401);
+}
+
+test("staff creation keeps the first saved password and reports retries accurately", async () => {
   test.setTimeout(120000);
   const secret = " " + password + " ";
   const username = prefix + "-spaces";
-  ok(await clinic.api.action("staff.create", {
+  const requestKey = crypto.randomUUID();
+  const payload = {
     username, password: secret, displayName: "QA password spaces", role: "RECEPTION",
-  }));
+  };
+  const created = ok(await clinic.api.action("staff.create", payload, requestKey));
+  for (const submittedPassword of [password, secret]) {
+    const retry = denied(await clinic.api.action("staff.create", {
+      ...payload, password: submittedPassword,
+    }, requestKey));
+    expect(retry.error).toContain("already saved with the password entered the first time");
+  }
+  const state = ok(await clinic.api.state());
+  const matches = state.members.filter((member) => member.displayName === payload.displayName);
+  expect(matches.map((member) => member.userId)).toEqual([created.id]);
   const staff = await client(username, secret);
   ok(await staff.state());
   // The altered, trimmed value must not become another valid password.
-  const c = await request.newContext({ baseURL }); contexts.push(c);
-  const session = await (await c.get("/session")).json();
-  let response;
-  for (let attempt = 0; attempt < 4; attempt++) {
-    response = await c.post("/login", { data: { username, password }, headers: { "X-CSRF-Token": session.csrf } });
-    if (response.status() !== 429) break;
-    await new Promise(resolve => setTimeout(resolve, 11000));
-  }
-  expect(response.status()).toBe(401);
+  await expectRejectedLogin(username, password);
 });
 
-test("owner signup and password changes preserve matching current and new password text", async () => {
+test("owner password changes report retries accurately and accept a fresh password change", async () => {
   test.setTimeout(180000);
   const initial = " " + password + " ";
   const other = await tenant("password", initial);
@@ -237,13 +251,21 @@ test("owner signup and password changes preserve matching current and new passwo
   expect(foreignState.memberNames[ownerId]).toBeUndefined();
   expect((await clinic.api.state()).memberNames[foreignState.user.userId]).toBeUndefined();
   const next = " " + crypto.randomBytes(20).toString("base64") + "!9a ";
-  ok(await other.api.action("password.change", {
-    oldPassword: initial, newPassword: next, confirmPassword: next,
-  }));
-  const signedIn = await client(other.email, next);
-  ok(await signedIn.state());
+  const requestKey = crypto.randomUUID();
+  const change = { oldPassword: initial, newPassword: next, confirmPassword: next };
+  ok(await other.api.action("password.change", change, requestKey));
   const final = crypto.randomBytes(20).toString("base64") + "!9a";
-  ok(await signedIn.action("password.change", {
+  const signedIn = await client(other.email, next);
+  for (const submittedPassword of [final, next]) {
+    const retry = denied(await signedIn.action("password.change", {
+      ...change, newPassword: submittedPassword, confirmPassword: submittedPassword,
+    }, requestKey));
+    expect(retry.error).toContain("already saved with the password entered the first time");
+  }
+  await expectRejectedLogin(other.email, final);
+  const stillValid = await client(other.email, next);
+  ok(await stillValid.state());
+  ok(await stillValid.action("password.change", {
     oldPassword: next, newPassword: final, confirmPassword: final,
   }));
   ok(await (await client(other.email, final)).state());
