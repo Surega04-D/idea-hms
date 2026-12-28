@@ -1,0 +1,59 @@
+<services>
+  <service verb="save" noun="Template" authenticate="anonymous-all" allow-remote="false">
+    <in-parameters><parameter name="payload" type="Map" required="true"/><parameter name="archive" type="Boolean"/></in-parameters>
+    <out-parameters><parameter name="templateId"/></out-parameters>
+    <actions><script><![CDATA[
+      def access=ec.service.sync().name('idea.SecurityServices.get#Access').call().membership
+      def fail={ String message -> ec.web?.request?.setAttribute('ideaPublicError',message);throw new IllegalArgumentException(message) }
+      if(!access.permissions.contains('clinical.manage'))fail('Clinical Manage access is required to manage prescription templates.')
+      String org=access.organizationPartyId
+      def clinic=ec.entity.find('idea.hms.Clinic').condition('organizationPartyId',org).disableAuthz().useCache(false).forUpdate(true).one()
+      if(!clinic || clinic.organizationPartyId!=org)fail('Clinic not found.')
+      def text={ row,key,max ->
+        def raw=row[key];if(raw!=null && !(raw instanceof String))fail('Check the '+key+' field.')
+        String value=(raw ?: '').trim();if(value.length()>max)fail('Keep '+key+' within '+max+' characters.');value
+      }
+      def existing=null
+      if(payload.templateId){
+        existing=ec.entity.find('idea.hms.PrescriptionTemplate').condition('organizationPartyId',org).condition('templateId',payload.templateId).disableAuthz().useCache(false).forUpdate(true).one()
+        if(!existing || existing.organizationPartyId!=org)fail('Template not found in your clinic.')
+        if(existing.active!='Y')fail('This template has been archived. Choose another template.')
+        if(payload.revision?.toString()!=existing.revision.toString())fail('This template changed. Open it again and review the latest medicines.')
+      }
+      if(archive){
+        if(!existing)fail('Choose a template to archive.')
+        existing.active='N';existing.revision=(existing.revision as int)+1;existing.updatedAt=ec.user.nowTimestamp;existing.update();templateId=existing.templateId;return
+      }
+      String name=text(payload,'name',100)
+      if(!name)fail('Enter a template name, such as the treatment name.')
+      def duplicate=ec.entity.find('idea.hms.PrescriptionTemplate').condition('organizationPartyId',org).condition('active','Y').disableAuthz().useCache(false).list().find { it.templateId!=existing?.templateId && it.name.equalsIgnoreCase(name) }
+      if(duplicate)fail('A template with this name already exists. Choose another name.')
+      def medications=payload.medications
+      if(!(medications instanceof List) || medications.isEmpty() || medications.size()>30)fail('Add between 1 and 30 prescription medicines.')
+      def normalized=medications.collect { m ->
+        if(!(m instanceof Map))fail('Check the prescription medicines.')
+        def service=null
+        if(m.serviceId){
+          service=ec.entity.find('idea.hms.ServiceDefinition').condition('organizationPartyId',org).condition('serviceId',m.serviceId).disableAuthz().useCache(false).one()
+          if(!service || service.organizationPartyId!=org || service.catalogueType!='medicine' || service.active!='Y')fail('Choose an active medicine from your clinic.')
+          if(text(m,'medicineName',200)!=service.name || text(m,'unit',30)!=service.unit)fail('The saved medicine name or unit changed. Reselect it and review the quantity.')
+        }
+        String medicineName=service?.name ?: text(m,'medicineName',200)
+        if(!medicineName)fail('Enter a prescription medicine name.')
+        BigDecimal quantity
+        try{quantity=new BigDecimal(m.quantity.toString())}catch(Exception ignored){fail('Enter a valid prescribed quantity.')}
+        if(quantity<=0 || quantity>10000 || quantity.scale()>2)fail('Use a prescribed quantity from 0.01 to 10,000 with up to two decimals.')
+        String food=text(m,'mealTiming',30)
+        if(!(food in ['','Before food','After food','With food']))fail('Choose before food, after food, with food or leave food timing blank.')
+        // Whitelist prescription fields. Templates never store patient, billing, supply or stock links.
+        [serviceId:service?.serviceId,medicineName:medicineName,unit:service?.unit ?: (text(m,'unit',30) ?: 'item'),quantity:quantity,strength:text(m,'strength',200),dose:text(m,'dose',200),frequency:text(m,'frequency',200),duration:text(m,'duration',200),mealTiming:food,asNeededFor:text(m,'asNeededFor',200),instructions:text(m,'instructions',1000)]
+      }
+      def values=[name:name,medicationsJson:groovy.json.JsonOutput.toJson(normalized),updatedAt:ec.user.nowTimestamp]
+      if(existing){existing.setAll(values);existing.revision=(existing.revision as int)+1;existing.update();templateId=existing.templateId}
+      else{
+        templateId=UUID.randomUUID().toString()
+        ec.entity.makeValue('idea.hms.PrescriptionTemplate').setAll(values+[templateId:templateId,organizationPartyId:org,active:'Y',revision:1,createdBy:ec.user.userId,createdAt:ec.user.nowTimestamp]).create()
+      }
+    ]]></script></actions>
+  </service>
+</services>

@@ -86,6 +86,7 @@
       def rows={ String type -> ec.entity.find('idea.hms.'+type).condition('organizationPartyId',org).disableAuthz().useCache(false).list() }
       def catalogue=clinical ? rows('ServiceDefinition').findAll { it.active=='Y' } : []
       def fields=['serviceId','name','unit','description','catalogueType']
+      def templates=clinical ? rows('PrescriptionTemplate').findAll { it.active=='Y' }.collect { new LinkedHashMap(it).subMap(['templateId','name','medicationsJson','revision','updatedAt']) } : []
       def requests=(clinical || billing) ? rows('VisitBillRequest') : []
       def sources=[]
       if (billing) {
@@ -102,7 +103,7 @@
           }
         }
       }
-      clinicalContext=[clinicalTreatments:catalogue.findAll { (it.catalogueType ?: 'service')=='service' }.collect { new LinkedHashMap(it).subMap(fields) },prescribingMedicines:catalogue.findAll { it.catalogueType=='medicine' }.collect { new LinkedHashMap(it).subMap(fields) },attachments:clinical ? rows('ClinicalAttachment').findAll { it.archived!='Y' }.collect { new LinkedHashMap(it).subMap(['attachmentId','patientId','visitId','invoiceId','fileName','contentType','byteSize','tooth','category','createdAt','createdBy']) } : [],billRequests:requests.collect { row -> def item=new LinkedHashMap(row).subMap(['visitId','patientId','status','createdAt']);if(billing)item.invoiceId=row.invoiceId;item },billSources:sources]
+      clinicalContext=[prescriptionTemplates:templates,clinicalTreatments:catalogue.findAll { (it.catalogueType ?: 'service')=='service' }.collect { new LinkedHashMap(it).subMap(fields) },prescribingMedicines:catalogue.findAll { it.catalogueType=='medicine' }.collect { new LinkedHashMap(it).subMap(fields) },attachments:clinical ? rows('ClinicalAttachment').findAll { it.archived!='Y' }.collect { new LinkedHashMap(it).subMap(['attachmentId','patientId','visitId','invoiceId','fileName','contentType','byteSize','tooth','category','createdAt','createdBy']) } : [],billRequests:requests.collect { row -> def item=new LinkedHashMap(row).subMap(['visitId','patientId','status','createdAt']);if(billing)item.invoiceId=row.invoiceId;item },billSources:sources]
     ]]></script></actions>
   </service>
   <service verb="finish" noun="Visit" authenticate="anonymous-all" allow-remote="false">
