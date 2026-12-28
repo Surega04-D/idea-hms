@@ -1,4 +1,4 @@
-import { billSection, createClinicalWorkflow } from "./clinical.js?v=0.2.0-prescription-templates1";
+import { billSection, createClinicalWorkflow } from "./clinical.js?v=0.2.0-template-layout1";
 // Idea HMS: a small Moqui-backed clinic workspace. All records come from the server.
 import { initSpeech } from "./speech.js?v=0.2.0-billing11";
 import "./loading.js?v=0.2.0-r1";
@@ -347,6 +347,7 @@ const hasPermission = (permission) =>
 const canView = (module) => hasPermission(`${module}.view`);
 const canManage = (module) => hasPermission(`${module}.manage`);
 const canClinical = () => canView("clinical");
+const canOpenMedicines = () => canView("medicines") || canManage("clinical");
 const canBilling = () => canView("billing");
 const accessModules = [
   [
@@ -597,7 +598,7 @@ function layout(body, active) {
         ...(canView("treatments")
           ? [["treatments", "Treatments", "clinic"]]
           : []),
-        ...(canView("medicines")
+        ...(canOpenMedicines()
           ? [["medicines", "Medicines", "medicine"]]
           : []),
       ];
@@ -993,8 +994,14 @@ function patientsPage(historyOnly = false) {
       .toLowerCase()
       .includes(patientQuery.toLowerCase()),
   );
+  let actions = "";
+  if (historyOnly && canOpenMedicines()) {
+    actions = `<a class="btn primary" href="#/medicines">${icon("medicine")}Medicines</a>`;
+  } else if (!historyOnly && canManage("patients")) {
+    actions = button("Register patient", "patient-new", "", "primary", "plus");
+  }
   layout(
-    `${heading(historyOnly ? "Clinical history" : "Patients", historyOnly ? "Every consultation, connected to the patient." : "One patient record for appointments, care and billing.", historyOnly && canManage("clinical") ? button("Prescription templates", "clinical-templates", "", "primary") : !historyOnly && canManage("patients") ? button("Register patient", "patient-new", "", "primary", "plus") : "")}<section class="card"><div class="toolbar"><div class="search-input">${icon("search", 15)}<input id="patient-search" type="search" placeholder="Search name, phone or patient ID" value="${esc(patientQuery)}" aria-label="Search patient records"></div><span class="spacer"></span><span class="muted small">${list.length} ${list.length === 1 ? "patient" : "patients"}</span></div><div id="patient-results">${patientRows(list, historyOnly)}</div><div class="table-footer"><span>Your clinic's patient directory</span><span>Patient records are shared across visits</span></div></section>`,
+    `${heading(historyOnly ? "Clinical history" : "Patients", historyOnly ? "Every consultation, connected to the patient." : "One patient record for appointments, care and billing.", actions)}<section class="card"><div class="toolbar"><div class="search-input">${icon("search", 15)}<input id="patient-search" type="search" placeholder="Search name, phone or patient ID" value="${esc(patientQuery)}" aria-label="Search patient records"></div><span class="spacer"></span><span class="muted small">${list.length} ${list.length === 1 ? "patient" : "patients"}</span></div><div id="patient-results">${patientRows(list, historyOnly)}</div><div class="table-footer"><span>Your clinic's patient directory</span><span>Patient records are shared across visits</span></div></section>`,
     historyOnly ? "history" : "patients",
   );
 }
@@ -1385,23 +1392,36 @@ const weekdays = [
   "Saturday",
   "Sunday",
 ];
+function medicineTabs(active) {
+  if (!canManage("clinical")) return "";
+  const link = (key, href, label) => `<a class="tab ${key === active ? "active" : ""}" href="${href}" ${key === active ? 'aria-current="page"' : ""}>${label}</a>`;
+  return `<nav class="tabs" aria-label="Medicine sections">${link("list", "#/medicines", "Medicine list")}${link("templates", "#/medicines/templates", "Prescription templates")}</nav>`;
+}
+function medicineTemplatesPage() {
+  layout(
+    `${heading("Prescription templates", "Save medicine lists to reuse while billing.", button("Create template", "clinical-template-new", "", "primary", "plus"))}${medicineTabs("templates")}<section class="card"><div class="card-body">${clinical.templateListContent()}</div></section>`,
+    "medicines",
+  );
+}
 function cataloguePage(kind = "service") {
   const medicine = kind === "medicine",
     module = medicine ? "medicines" : "services";
-  const records = [...(state[module] || [])].sort((a, b) =>
+  const prescribingOnly = medicine && !canView("medicines");
+  const items = prescribingOnly ? state.prescribingMedicines : state[module];
+  const records = [...(items || [])].sort((a, b) =>
     a.name.localeCompare(b.name),
   );
-  const stockMode=medicine && clinical.pharmacy();
+  const stockMode = medicine && !prescribingOnly && clinical.pharmacy();
   const manage = canManage(medicine ? "medicines" : "treatments"),
     noun = medicine ? "medicine" : "treatment";
   const rows = records
     .map(
       (record) =>
-        `<tr><td><strong>${esc(record.name)}</strong>${medicine ? `<div class="muted small">${esc(record.unit || "tablet")}</div>` : ""}${record.description ? `<p class="muted small">${esc(record.description)}</p>` : ""}</td>${medicine ? "" : `<td>${esc(record.unit || "procedure")}</td>`}${!medicine || stockMode ? `<td class="right mono">${medicine && record.unitPrice==null ? '<span class="muted small">Price not set</span>' : money(record.unitPrice)}</td>` : ""}${stockMode ? `<td class="right"><button type="button" class="text-btn" data-action="medicine-stock" data-id="${esc(record.serviceId)}" aria-label="Stock">${esc(Number(record.availableStock || 0))} ${esc(record.unit)}</button>${Number(record.expiredStock) > 0 ? `<div class="small">${esc(Number(record.expiredStock))} expired</div>` : ""}</td>` : ""}<td>${pill(record.active === "Y" ? "Active" : "Archived")}</td>${manage ? `<td class="right"><div class="row justify-end">${medicine && clinical.pharmacy() && record.active === "Y" ? button("Add stock", "medicine-stock-add", record.serviceId, "small") : ""}${button("Edit", medicine ? "medicine-edit" : "service-edit", record.serviceId, "small ghost", "edit")}${button(record.active === "Y" ? "Archive" : "Reactivate", medicine ? "medicine-status" : "service-status", record.serviceId, "small ghost")}</div></td>` : ""}</tr>`,
+        `<tr><td><strong>${esc(record.name)}</strong>${medicine ? `<div class="muted small">${esc(record.unit || "tablet")}</div>` : ""}${record.description ? `<p class="muted small">${esc(record.description)}</p>` : ""}</td>${medicine ? "" : `<td>${esc(record.unit || "procedure")}</td>`}${!medicine || stockMode ? `<td class="right mono">${medicine && record.unitPrice==null ? '<span class="muted small">Price not set</span>' : money(record.unitPrice)}</td>` : ""}${stockMode ? `<td class="right"><button type="button" class="text-btn" data-action="medicine-stock" data-id="${esc(record.serviceId)}" aria-label="Stock">${esc(Number(record.availableStock || 0))} ${esc(record.unit)}</button>${Number(record.expiredStock) > 0 ? `<div class="small">${esc(Number(record.expiredStock))} expired</div>` : ""}</td>` : ""}<td>${pill(prescribingOnly || record.active === "Y" ? "Active" : "Archived")}</td>${manage ? `<td class="right"><div class="row justify-end">${medicine && clinical.pharmacy() && record.active === "Y" ? button("Add stock", "medicine-stock-add", record.serviceId, "small") : ""}${button("Edit", medicine ? "medicine-edit" : "service-edit", record.serviceId, "small ghost", "edit")}${button(record.active === "Y" ? "Archive" : "Reactivate", medicine ? "medicine-status" : "service-status", record.serviceId, "small ghost")}</div></td>` : ""}</tr>`,
     )
     .join("");
   layout(
-    `${heading(medicine ? "Medicines" : "Treatments", medicine ? (stockMode?"Manage medicines, stock, batches and expiry dates.":"Save medicines for prescriptions. No stock or medicine charges.") : "Add treatments and services, choose their units and set billing rates.")}<section class="card catalogue-card" id="${module}-prices"><div class="card-head"><h2>${medicine ? "Medicine list" : "Treatment list"}</h2>${manage ? button(`Add ${noun}`, medicine ? "medicine-new" : "service-new", "", "small primary", "plus") : ""}</div>${records.length ? `<div class="table-wrap"><table><thead><tr><th>${medicine ? "Medicine" : "Treatment"}</th>${medicine ? "" : "<th>Unit</th>"}${!medicine || stockMode ? '<th class="right">Rate (₹)</th>' : ""}${stockMode ? '<th class="right">Available stock</th>' : ""}<th>Status</th>${manage ? '<th class="right">Actions</th>' : ""}</tr></thead><tbody>${rows}</tbody></table></div>` : empty(`No ${medicine ? "medicines" : "treatments"} added`, manage ? (medicine ? "Add medicine names and units for prescriptions. A selling price is optional." : `Add a ${noun} name, unit and rate once, then select it when creating a bill.`) : `Ask your clinic owner to add ${medicine ? "medicines" : "treatments"} or give you Manage access.`, manage ? button(`Add first ${noun}`, medicine ? "medicine-new" : "service-new", "", "primary", "plus") : "", medicine ? "medicine" : "clinic")}<div class="table-footer"><span>${records.length} ${medicine ? "medicine" : "treatment"}${records.length === 1 ? "" : "s"}</span><span>${medicine ? (stockMode?"Expired batches are excluded. Issued bills reduce stock; cancellations return it.":"Prescription list only. Enable the in-house pharmacy in Clinic settings to supply medicines.") : "Changes apply to new bills. Existing bills retain their saved units and prices."}</span></div></section>`,
+    `${heading(medicine ? "Medicines" : "Treatments", medicine ? (prescribingOnly ? "Browse active medicines for prescribing." : stockMode?"Manage medicines, stock, batches and expiry dates.":"Save medicines for prescriptions. No stock or medicine charges.") : "Add treatments and services, choose their units and set billing rates.")}${medicine ? medicineTabs("list") : ""}<section class="card catalogue-card" id="${module}-prices"><div class="card-head"><h2>${medicine ? "Medicine list" : "Treatment list"}</h2>${manage ? button(`Add ${noun}`, medicine ? "medicine-new" : "service-new", "", "small primary", "plus") : ""}</div>${records.length ? `<div class="table-wrap"><table><thead><tr><th>${medicine ? "Medicine" : "Treatment"}</th>${medicine ? "" : "<th>Unit</th>"}${!medicine || stockMode ? '<th class="right">Rate (₹)</th>' : ""}${stockMode ? '<th class="right">Available stock</th>' : ""}<th>Status</th>${manage ? '<th class="right">Actions</th>' : ""}</tr></thead><tbody>${rows}</tbody></table></div>` : empty(`No ${medicine ? "medicines" : "treatments"} added`, manage ? (medicine ? "Add medicine names and units for prescriptions. A selling price is optional." : `Add a ${noun} name, unit and rate once, then select it when creating a bill.`) : `Ask your clinic owner to add ${medicine ? "medicines" : "treatments"} or give you Manage access.`, manage ? button(`Add first ${noun}`, medicine ? "medicine-new" : "service-new", "", "primary", "plus") : "", medicine ? "medicine" : "clinic")}<div class="table-footer"><span>${records.length} ${medicine ? "medicine" : "treatment"}${records.length === 1 ? "" : "s"}</span><span>${medicine ? (prescribingOnly ? "" : stockMode?"Expired batches are excluded. Issued bills reduce stock; cancellations return it.":"Prescription list only. Enable the in-house pharmacy in Clinic settings to supply medicines.") : "Changes apply to new bills. Existing bills retain their saved units and prices."}</span></div></section>`,
     medicine ? "medicines" : "treatments",
   );
 }
@@ -1581,9 +1601,13 @@ function render() {
     return route()[0] === "tenants" && route()[1] ? tenantPage(route()[1]) : tenantsPage();
   const [page = homePage(), id, tab, detail] = route();
   const requested = page === "history" ? "clinical" : page === "queue" ? "appointments" : page;
+  const medicineTemplates = page === "medicines" && id === "templates";
+  const moduleRestricted = page === "medicines"
+    ? !(medicineTemplates ? canManage("clinical") : canOpenMedicines())
+    : accessModules.some(([key]) => key === requested) && !canView(requested);
   if (
     (page === "settings" && !owner()) ||
-    (accessModules.some(([key]) => key === requested) && !canView(requested)) ||
+    moduleRestricted ||
     (page === "patients" &&
       tab &&
       ["appointments", "history", "billing"].includes(tab) &&
@@ -1617,6 +1641,7 @@ function render() {
   else if (page === "billing") billingPage(id || "invoices", tab, detail);
   else if (page === "settings") settingsPage();
   else if (page === "treatments") cataloguePage();
+  else if (medicineTemplates) medicineTemplatesPage();
   else if (page === "medicines") cataloguePage("medicine");
   else if (page === "overview") overview();
   else go(homePage());

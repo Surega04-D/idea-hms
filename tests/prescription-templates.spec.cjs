@@ -155,7 +155,11 @@ const latest=async id=>(await state()).prescriptionTemplates.find(t=>t.templateI
 test('named treatment templates are created in the UI and copied into billing and patient history',async({page})=>{
  const errors=[];page.on('pageerror',e=>errors.push(e.message));
  const p=await patient('QA template patient');
- await open(page,'history');await page.getByRole('button',{name:'Prescription templates',exact:true}).click();
+ await open(page,'history');
+ await page.getByRole('main').getByRole('link',{name:'Medicines',exact:true}).click();
+ await expect(page.getByRole('heading',{name:'Medicine list',exact:true})).toBeVisible();
+ await page.getByRole('navigation',{name:'Medicine sections'}).getByRole('link',{name:'Prescription templates',exact:true}).click();
+ await expect(page).toHaveURL(/#\/medicines\/templates$/);
  await page.getByRole('button',{name:'Create template',exact:true}).click();
  const dialog=page.getByRole('dialog');
  await dialog.getByLabel('Template name / treatment',{exact:true}).fill('QA dressing follow-up');
@@ -172,6 +176,7 @@ test('named treatment templates are created in the UI and copied into billing an
  await dialog.getByLabel('Time to take',{exact:true}).nth(1).fill('18:00');
  await dialog.screenshot({path:'.local/prescription-template-editor.png'});
  await dialog.getByRole('button',{name:'Save template',exact:true}).click();await expect(dialog).toBeHidden();
+ await expect(page.getByRole('main')).toContainText('QA dressing follow-up');
  const template=(await state()).prescriptionTemplates.find(t=>t.name==='QA dressing follow-up');expect(template).toBeTruthy();
  const medicines=JSON.parse(template.medicationsJson);expect(medicines).toHaveLength(2);expect(medicines[1].frequency).toBe('At 6:00 PM');
  expect((await state()).invoices).toHaveLength(0);expect((await state()).billCareRecords).toHaveLength(0);
@@ -201,6 +206,11 @@ test('named treatment templates are created in the UI and copied into billing an
  expect((await state()).invoices.find(i=>i.invoiceId===issued.invoiceId).prescriptionJson).toBe(issued.prescriptionJson);
  await open(page,`patients/${p}/profile`);await page.getByRole('tab',{name:'Prescriptions',exact:true}).click();
  await expect(page.locator('#care-prescriptions')).toContainText('QA medicine A');
+ await open(page,'medicines/templates');
+ await page.reload();
+ await page.locator('section.sop-section').filter({hasText:'QA dressing updated'}).getByRole('button',{name:'Archive',exact:true}).click();
+ await expect(page.getByText('QA dressing updated',{exact:true})).toHaveCount(0);
+ await expect(dialog).toHaveCount(0);
  expect(errors).toEqual([]);
 });
 
@@ -242,7 +252,7 @@ test('template validation, request replay, archive and stale edit protection',as
  denied(await save('QA archived update',[medication()],{templateId:id,revision:row.revision+1}));
 });
 
-test('templates have clinical permissions, clinic isolation and canonical medicine checks',async()=>{
+test('templates have clinical permissions, clinic isolation and canonical medicine checks',async({page})=>{
  const other=await tenant('secondary');
  const medId=ok(await clinic.api.action('medicine.save',{name:'QA price-free saved medicine'})).id;
  const med=(await state()).prescribingMedicines.find(m=>m.serviceId===medId);
@@ -254,13 +264,34 @@ test('templates have clinical permissions, clinic isolation and canonical medici
  denied(await other.api.action('prescription.template.save',{name:'QA foreign medicine',medications:[medication(med.name,{serviceId:medId,unit:med.unit})]}));
  denied(await save('QA stale name',[medication('QA changed name',{serviceId:medId,unit:med.unit})]));
  ok(await clinic.api.action('staff.create',{displayName:'QA template clinician',username:`${prefix}-doctor`,password,role:'DOCTOR'}));
- const doctor=await client(`${prefix}-doctor`);expect((await doctor.state()).user.permissions).not.toContain('billing.manage');
+ const doctor=await client(`${prefix}-doctor`);
+ const doctorPermissions=(await doctor.state()).user.permissions;
+ expect(doctorPermissions).not.toContain('billing.manage');
+ expect(doctorPermissions).not.toContain('medicines.view');
+ ok(await clinic.api.action('clinic.save',{name:'QA template clinic',pharmacyEnabled:'Y'}));
  ok(await doctor.action('prescription.template.save',{name:'QA doctor list',medications:[medication()]}));
- ok(await clinic.api.action('staff.create',{displayName:'QA reception',username:`${prefix}-reception`,password,role:'RECEPTION'}));
+ await open(page,'history',doctor);
+ await page.getByRole('main').getByRole('link',{name:'Medicines',exact:true}).click();
+ await expect(page.getByRole('heading',{name:'Medicine list',exact:true})).toBeVisible();
+ await expect(page.getByRole('main')).toContainText(med.name);
+ await expect(page.getByRole('columnheader',{name:'Rate (₹)',exact:true})).toHaveCount(0);
+ await expect(page.getByRole('columnheader',{name:'Available stock',exact:true})).toHaveCount(0);
+ await expect(page.getByRole('button',{name:'Add medicine',exact:true})).toHaveCount(0);
+ await page.getByRole('link',{name:'Prescription templates',exact:true}).click();
+ await expect(page.getByRole('button',{name:'Create template',exact:true})).toBeVisible();
+ await expect(page.getByRole('main')).toContainText('QA doctor list');
+ ok(await clinic.api.action('staff.create',{displayName:'QA reception',username:`${prefix}-reception`,password,role:'RECEPTION',permissions:['medicines.view']}));
  const reception=await client(`${prefix}-reception`);expect((await reception.state()).prescriptionTemplates).toEqual([]);
  denied(await reception.action('prescription.template.save',{name:'QA reception list',medications:[medication()]}));
  denied(await reception.action('prescription.template.archive',{templateId:id,revision:row.revision}));
  expect(await latest(id)).toBeTruthy();
+ await page.context().clearCookies();
+ await open(page,'medicines',reception);
+ await page.reload();
+ await expect(page.getByRole('heading',{name:'Medicine list',exact:true})).toBeVisible();
+ await expect(page.getByRole('link',{name:'Prescription templates',exact:true})).toHaveCount(0);
+ await open(page,'medicines/templates',reception);
+ await expect(page.getByRole('heading',{name:'Module access restricted',exact:true})).toBeVisible();
 });
 
 test('unpriced saved medicine templates do not move stock and stale or archived templates cannot be applied',async({page})=>{

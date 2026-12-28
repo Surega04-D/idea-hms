@@ -27,7 +27,7 @@ The same steps work for a general consultation, physiotherapy session, dressing 
 
 ## Reuse a prescription medicine list
 
-1. Open **Clinical history → Prescription templates → Create template**. Enter your own **Template name / treatment**, add medicines, quantities and any prescribed timing or instructions, then **Save template**. No medicine price is required.
+1. Open **Clinical history → Medicines → Prescription templates → Create template**. Enter your own **Template name / treatment**, add medicines, quantities and any prescribed timing or instructions, then **Save template**. No medicine price is required.
 2. While billing, open **Prescription**, choose the named **Prescription template**, then **Add to prescription**.
 3. Review and adjust for this patient, then **Save bill**. Medicines are added to the prescription only; treatment charges and clinic supply remain your choice. Existing prescription entries stay in place.
 
