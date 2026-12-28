@@ -7,8 +7,9 @@ In **Clinic settings**, add the clinic and staff details. Set **In-house pharmac
 ## Reception: before the consultation
 
 1. Register or select the patient.
-2. Give a token, then **Call next** when it is their turn.
-3. Use **Done** after the patient finishes, or **Not here** if absent.
+2. Add the patient's **Reason for visit** if known, such as consultation or follow-up. Appointment arrivals copy the booking reason automatically. Give a token, then **Call next** when it is their turn.
+3. Use **Done** after the patient finishes, or **Not here** if absent. A short **Completion note** is optional; write it after the visit if needed. **Completed today** keeps finished patients visible.
+4. Open **Records** to choose a date or status and see the reason, optional completion note, status, arrival/finished times and total time. Open **Details** only when you need calling and waiting times. These are queue timings; calling a patient is not proof that the consultation started.
 
 Queue does not ask for diagnosis, treatment notes or prescriptions. The clinician records these after examining the patient.
 

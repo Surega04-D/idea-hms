@@ -2177,6 +2177,20 @@ body:not(.auth-page) :is(.app-shell, .drawer) :is(strong, b) {
   overflow-wrap: anywhere;
 }
 
+.queue-record-reason { max-width: 24rem; white-space: normal; overflow-wrap: anywhere; }
+.queue-records-table { min-width: 760px; table-layout: fixed; }
+.queue-records-table :is(th, td) { padding-left: 14px; padding-right: 14px; }
+.queue-records-table th:first-child { width: 8%; }
+.queue-records-table th:nth-child(2) { width: 42%; }
+.queue-records-table th:nth-child(3) { width: 14%; }
+.queue-records-table th:nth-child(n+4) { width: 12%; }
+.queue-records-table .patient-cell strong { white-space: normal; overflow-wrap: anywhere; }
+.queue-record-details { margin-top: 8px; white-space: normal; }
+.queue-record-details summary { cursor: pointer; color: var(--accent, #2f6f94); }
+.queue-record-details dl { margin: 12px 0 0; display: grid; grid-template-columns: auto 1fr; column-gap: 12px; }
+.queue-record-details dt { font-size: 0.8rem; color: var(--muted); }
+.queue-record-details dd { margin: 0 0 8px; }
+
 /* Optional clinical sections use the same spacing, type and controls as patient forms. */
 .sop-section{border:1px solid var(--border,#dce4ea);border-radius:12px;padding:18px}
 .sop-section summary{cursor:pointer;font-weight:600;margin-bottom:12px}

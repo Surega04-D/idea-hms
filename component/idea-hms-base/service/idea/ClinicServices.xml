@@ -34,13 +34,13 @@
       def appointments = has('appointments.view') ? appointmentRecords.collect { clean(it,['appointmentId','patientId','doctorUserId','startsAt','endsAt','reason','status']) } : []
       def queueNow=ec.user.nowTimestamp
       def queueDate=java.sql.Date.valueOf(queueNow.toLocalDateTime().toLocalDate())
-      def queueFields=['queueEntryId','patientId','queueDate','tokenNumber','arrivalType','appointmentId','status','arrivedAt','calledAt','finishedAt']
+      def queueFields=['queueEntryId','patientId','queueDate','tokenNumber','arrivalType','appointmentId','reason','completionNote','status','arrivedAt','calledAt','finishedAt']
       def readQueue = { day -> has('appointments.view') ? ec.entity.find('idea.hms.QueueEntry').condition('organizationPartyId',org).condition('queueDate',day).disableAuthz().useCache(false).list().collect { clean(new LinkedHashMap(it),queueFields) } : [] }
       def queue=readQueue(queueDate)
       def recordDay=queueDate
       if (queueRecordDate) { try { recordDay=java.sql.Date.valueOf(java.time.LocalDate.parse(queueRecordDate.toString())) } catch (Exception ignored) { recordDay=queueDate } }
       def queueRecords=recordDay == queueDate ? queue : readQueue(recordDay)
-      def queueSummary=[total:queueRecords.size(),walkIns:queueRecords.count { it.arrivalType == 'Walk-in' },appointments:queueRecords.count { it.arrivalType == 'Appointment' },completed:queueRecords.count { it.status == 'Completed' },waiting:queueRecords.count { it.status in ['Waiting','Called'] },unrecorded:queueRecords.count { !it.arrivalType }]
+      def queueSummary=[total:queueRecords.size(),walkIns:queueRecords.count { it.arrivalType == 'Walk-in' },appointments:queueRecords.count { it.arrivalType == 'Appointment' },completed:queueRecords.count { it.status == 'Completed' },waiting:queueRecords.count { it.status in ['Waiting','Called'] },called:queueRecords.count { it.status=='Called' },skipped:queueRecords.count { it.status=='Skipped' },cancelled:queueRecords.count { it.status=='Cancelled' },unrecorded:queueRecords.count { !it.arrivalType }]
       def visitRecords = clinical || has('appointments.view') ? rows('Visit') : []
       def visits = clinical ? visitRecords.collect { clean(it,['visitId','patientId','appointmentId','doctorUserId','status','revision','queueEntryId','healthSnapshotJson','treatmentsJson','medicationsJson','complaints','history','allergies','vitals','diagnosis','prescription','plan','followUp','startedAt','completedAt']) } : []
       visits.each { it.revision=(it.revision ?: 1) as int }
@@ -168,7 +168,7 @@
       def actionPermissions=[
         'prescription.template.save':'clinical.manage','prescription.template.archive':'clinical.manage',
         'patient.save':'patients.manage',
-        'appointment.book':'appointments.manage','appointment.reschedule':'appointments.manage','appointment.status':'appointments.manage','queue.join':'appointments.manage','queue.register':'appointments.manage','queue.callNext':'appointments.manage','queue.finish':'appointments.manage','queue.skip':'appointments.manage','queue.cancel':'appointments.manage',
+        'appointment.book':'appointments.manage','appointment.reschedule':'appointments.manage','appointment.status':'appointments.manage','queue.reason':'appointments.manage','queue.join':'appointments.manage','queue.register':'appointments.manage','queue.callNext':'appointments.manage','queue.finish':'appointments.manage','queue.skip':'appointments.manage','queue.cancel':'appointments.manage',
         'attachment.save':'clinical.manage','attachment.archive':'clinical.manage','visit.billDismiss':'billing.manage','visit.start':'clinical.manage','visit.save':'clinical.manage','visit.amend':'clinical.manage','bill.care.amend':'clinical.manage',
         'service.save':'treatments.manage','service.status':'treatments.manage','medicine.save':'medicines.manage','medicine.status':'medicines.manage','medicine.stock.add':'medicines.manage',
         'charge.create':'billing.manage','charge.cancel':'billing.manage',
@@ -494,11 +494,17 @@
       }
       def today=java.sql.Date.valueOf(now.toLocalDateTime().toLocalDate())
       def todayQueue = { query('QueueEntry').condition('queueDate',today).list() }
-      def joinQueue = { String patientId, String requestedType=null, String appointmentId=null ->
+      def queueReason = { raw, String label='reason for visit' ->
+        if(raw!=null && !(raw instanceof String))fail('Enter text for the '+label+'.')
+        String value=(raw ?: '').trim()
+        if(value.length()>1000)fail('Keep the '+label+' within 1,000 characters.')
+        value
+      }
+      def joinQueue = { String patientId, String requestedType=null, String appointmentId=null, String reason=null ->
         get('Patient','patientId',patientId)
         def entries=todayQueue()
         def active=entries.find { it.patientId == patientId && it.status in ['Waiting','Called'] }
-        if (active && !requestedType) return active.queueEntryId
+        if (active && !requestedType) { if(reason!=null){active.reason=reason;active.update()};return active.queueEntryId }
         String arrivalType=requestedType ?: 'Walk-in'
         if (!(arrivalType in ['Walk-in','Appointment'])) fail('Choose Walk-in or Appointment.')
         if (active?.appointmentId && (arrivalType != 'Appointment' || appointmentId != active.appointmentId)) fail('This patient already has an active token for another appointment. Finish or skip that token first.')
@@ -511,12 +517,12 @@
           if (appointment.status == 'Booked') { appointment.status='Checked in'; appointment.update() }
         } else if (appointmentId) fail('Choose Appointment to link a booking.')
         if (active) {
-          active.arrivalType=arrivalType; active.appointmentId=appointmentId; active.update()
+          active.arrivalType=arrivalType; active.appointmentId=appointmentId;if(reason!=null)active.reason=reason; active.update()
           return active.queueEntryId
         }
         int token=(entries.collect { it.tokenNumber as int }.max() ?: 0)+1
         String queueId=id()
-        create('QueueEntry',[queueEntryId:queueId,patientId:patientId,queueDate:today,tokenNumber:token,arrivalType:arrivalType,appointmentId:appointmentId,status:'Waiting',arrivedAt:now])
+        create('QueueEntry',[queueEntryId:queueId,patientId:patientId,queueDate:today,tokenNumber:token,arrivalType:arrivalType,appointmentId:appointmentId,reason:reason!=null ? reason : appointment?.reason,status:'Waiting',arrivedAt:now])
         queueId
       }
       String target
@@ -555,11 +561,17 @@
             target = id(); def number = clinic.nextPatient as int; clinic.nextPatient = number+1; clinic.update()
             create('Patient',fields+[patientId:target,mrn:'IH-'+number.toString().padLeft(5,'0'),createdAt:now])
           }
-          if (action == 'queue.register') target=joinQueue(target,'Walk-in',null)
+          if (action == 'queue.register') target=joinQueue(target,'Walk-in',null,payload.containsKey('reason') ? queueReason(payload.reason) : null)
           break
         }
         case 'queue.join': {
-          target=joinQueue(payload.patientId?.toString(),payload.arrivalType?.toString(),payload.appointmentId?.toString())
+          target=joinQueue(payload.patientId?.toString(),payload.arrivalType?.toString(),payload.appointmentId?.toString(),payload.containsKey('reason') ? queueReason(payload.reason) : null)
+          break
+        }
+        case 'queue.reason': {
+          def token=get('QueueEntry','queueEntryId',payload.queueEntryId)
+          if(token.queueDate!=today || !(token.status in ['Waiting','Called']))fail('The token changed. Edit the reason only for an active token in today’s queue.')
+          token.reason=queueReason(payload.reason);token.update();target=token.queueEntryId
           break
         }
         case 'queue.callNext': {
@@ -579,6 +591,7 @@
           String expected=action == 'queue.cancel' ? 'Waiting' : 'Called'
           if (token.status != expected) fail('The token changed. Refresh the queue before continuing.')
           token.status=action == 'queue.finish' ? 'Completed' : action == 'queue.skip' ? 'Skipped' : 'Cancelled'
+          if(action=='queue.finish')token.completionNote=queueReason(payload.completionNote,'completion note')
           token.finishedAt=now; token.update(); target=token.queueEntryId
           break
         }
