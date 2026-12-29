@@ -505,9 +505,9 @@ test("patient → appointment → clinical history → credit bill → receipt, 
   // Patient history and bill are visible in the real UI; print content uses patient identity.
   await page.goto(`/#/patients/${testPatientId}/history`);
   await page.reload();
-  await expect(
-    page.getByText("Fictional verification diagnosis", { exact: true }),
-  ).toBeVisible();
+  await expect(page.locator(".visit-card")).toContainText(
+    "Diagnosis: Fictional verification diagnosis",
+  );
   await expect(
     page.getByText("Fictional amendment for verification.", { exact: false }),
   ).toBeVisible();
