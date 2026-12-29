@@ -167,14 +167,34 @@ async function upload(api,v,data=png,name='xray.png',key=crypto.randomUUID()){
 test('intake history is shared with queue registration and frozen at visit start',async()=>{
   expect(ok(await clinic.api.state()).clinic.pharmacyEnabled).toBe('N');
   const health={conditions:'Diabetes reported',previousTreatments:'Previous root canal',allergies:'Patient reports reaction',currentMedicines:'Patient reported medicine',operations:'Prior operation',familyHistory:'Patient reported history'};
-  const entry=ok(await clinic.api.action('queue.register',{name:'QA history patient',phone:'0000000000',birthDate:'1990-01-01',sex:'Unknown',healthHistory:health})).id;
+  const registration={name:'QA history patient',phone:'0000000000',sex:'Unknown',healthHistory:health};
+  denied(await clinic.api.action('queue.register',{...registration,ageYears:'-1'}));
+  denied(await clinic.api.action('patient.save',{...registration,ageYears:'3.5'}));
+  const manual=ok(await clinic.api.action('patient.save',{...registration,name:'QA existing card',ageYears:36,mrn:' ih-00001 '})).id;
+  for (const action of ['patient.save','queue.register']) {
+    const duplicate=await clinic.api.action(action,{...registration,ageYears:36,mrn:'ih-00001'});
+    expect(duplicate.error).toContain('This patient ID already exists');
+  }
+  const entry=ok(await clinic.api.action('queue.register',{...registration,ageYears:'0'})).id;
   let state=ok(await clinic.api.state()),p=state.queue.find(e=>e.queueEntryId===entry).patientId;
-  expect(state.patients.find(x=>x.patientId===p).healthHistory).toEqual(health);
+  expect(state.patients.find(x=>x.patientId===manual)).toMatchObject({mrn:'IH-00001',ageYears:36});
+  expect(state.patients.find(x=>x.patientId===p)).toMatchObject({mrn:'IH-00002',ageYears:0,healthHistory:health});
+  expect(state.patients).toHaveLength(2);
+  expect(state.queue).toHaveLength(1);
+  expect(state.patients.find(x=>x.patientId===p).birthDate ?? null).toBeNull();
+  expect(state.patients.find(x=>x.patientId===p).hasHospitalCard).not.toBe('Y');
+  expect(ok(await clinic.api.action('queue.join',{patientId:p,hasHospitalCard:true})).id).toBe(entry);
+  expect(ok(await clinic.api.state()).patients.find(x=>x.patientId===p).hasHospitalCard).toBe('Y');
   ok(await clinic.api.action('queue.callNext',{queueDate:(await clinic.api.state()).queueDate}));const v=ok(await clinic.api.action('visit.start',{queueEntryId:entry})).id;
-  ok(await clinic.api.action('patient.save',{patientId:p,name:'QA history patient',phone:'0000000000',birthDate:'1990-01-01',sex:'Unknown',healthHistory:{allergies:'Updated report'}}));
-  state=ok(await clinic.api.state());expect(JSON.parse(state.visits.find(x=>x.visitId===v).healthSnapshotJson)).toEqual(health);
-  ok(await finish({visitId:v},{prepareBill:false}));
-  expect(ok(await clinic.api.state()).queue.find(e=>e.queueEntryId===entry).status).toBe('Completed');
+  ok(await clinic.api.action('patient.save',{patientId:p,name:'QA history patient',phone:'0000000000',ageYears:1,sex:'Unknown',hasHospitalCard:false,healthHistory:{note:'Updated patient background',vitals:'QA background vitals'}}));
+  state=ok(await clinic.api.state());
+  const visitRecord=state.visits.find(x=>x.visitId===v);
+  expect(state.patients.find(x=>x.patientId===p)).toMatchObject({ageYears:1,hasHospitalCard:'N',healthHistory:{...health,note:'Updated patient background',vitals:'QA background vitals'}});
+  expect(JSON.parse(visitRecord.healthSnapshotJson)).toEqual(health);
+  ok(await clinic.api.action('visit.save',{visitId:v,revision:visitRecord.revision,patientNote:'QA combined consultation note',vitals:'QA visit vitals',complete:true,prepareBill:false}));
+  state=ok(await clinic.api.state());
+  expect(state.queue.find(e=>e.queueEntryId===entry).status).toBe('Completed');
+  expect(state.visits.find(x=>x.visitId===v)).toMatchObject({patientNote:'QA combined consultation note',vitals:'QA visit vitals'});
 });
 test('external pharmacy finishes a walk-in visit, prepares one bill and copies only structured prescription',async()=>{
   await setting('N');const p=await patient(),v=await visit(p),service=await treatment(),med=await medicine();
@@ -251,10 +271,10 @@ test('billing staff see prescription instructions but not history, treatment not
 test('browser intake, clinical rows, file upload and external bill printing work on desktop and mobile',async({page})=>{
   await setting('N');const browserService=await treatment('QA general consultation');
   await page.context().addCookies((await clinic.api.context.storageState()).cookies);await page.goto(baseURL);await expect(page.locator('.sidebar')).toBeVisible();
-  await page.goto(baseURL+'/#/patients');await page.locator('.page-head').getByRole('button',{name:'Register patient',exact:true}).click();await page.getByLabel('Full name',{exact:true}).fill('QA browser SOP');await page.getByLabel('Date of birth').fill('1990-01-01');await page.getByLabel('Sex',{exact:true}).selectOption('Unknown');await page.getByLabel('Phone number',{exact:true}).fill('9000000254');await page.locator('.sop-section summary').filter({hasText:'Health history'}).click();await page.getByLabel('Allergies / reactions',{exact:true}).fill('Browser allergy');await page.getByRole('button',{name:'Save patient',exact:true}).click();await expect(page.getByRole('heading',{name:'QA browser SOP',exact:true})).toBeVisible();
+  await page.goto(baseURL+'/#/patients');await page.locator('.page-head').getByRole('button',{name:'Register patient',exact:true}).click();await page.getByLabel('Full name',{exact:true}).fill('QA browser SOP');await page.getByLabel('Age (years)').fill('36');await page.getByLabel('Sex',{exact:true}).selectOption('Unknown');await page.getByLabel('Phone number',{exact:true}).fill('9000000254');await page.locator('.sop-section summary').filter({hasText:'Health history'}).click();await page.getByLabel('Patient note',{exact:true}).fill('Browser allergy');await page.getByRole('button',{name:'Save patient',exact:true}).click();await expect(page.getByRole('heading',{name:'QA browser SOP',exact:true})).toBeVisible();
   const state=ok(await clinic.api.state()),p=state.patients.find(x=>x.name==='QA browser SOP'),v=await visit(p.patientId);
   await page.goto(baseURL+'/#/patients/'+p.patientId+'/profile');await page.reload();await page.locator('.patient-care-history').getByRole('button',{name:'Record visit',exact:true}).click();
-  await page.getByLabel('Presenting complaints').fill('Browser complaint');await page.getByLabel('Diagnosis',{exact:true}).fill('Browser diagnosis');await page.getByRole('button',{name:'Add treatment',exact:true}).click();await page.getByLabel('Saved treatment',{exact:true}).selectOption(browserService);await page.getByLabel('Care notes').fill('Browser treatment note');await page.getByRole('button',{name:'Add medicine',exact:true}).click();await page.getByLabel('Medicine name',{exact:true}).fill('Outside medicine');await page.getByLabel('Dose',{exact:true}).fill('Doctor dose');await page.getByLabel('Timing / frequency').fill('Doctor timing');await page.getByLabel('Duration',{exact:true}).fill('Doctor duration');
+  await page.getByLabel('Patient note',{exact:true}).fill('Browser complaint and diagnosis');await page.getByRole('button',{name:'Add treatment',exact:true}).click();await page.getByLabel('Saved treatment',{exact:true}).selectOption(browserService);await page.getByLabel('Care notes').fill('Browser treatment note');await page.getByRole('button',{name:'Add medicine',exact:true}).click();await page.getByLabel('Medicine name',{exact:true}).fill('Outside medicine');await page.getByLabel('Dose',{exact:true}).fill('Doctor dose');await page.getByLabel('Timing / frequency').fill('Doctor timing');await page.getByLabel('Duration',{exact:true}).fill('Doctor duration');
   await expect(page.getByRole('heading',{name:'Reports & images',exact:true})).toBeVisible();await expect(page.getByLabel('File category',{exact:true})).toHaveValue('Report');expect(await page.getByLabel('Area / site for file · optional',{exact:true}).evaluate(el=>el.required)).toBe(false);
   await page.locator('#clinical-file').setInputFiles({name:'browser-report.png',mimeType:'image/png',buffer:Buffer.from(png,'base64')});await expect(page.locator('#clinical-upload-status')).toHaveText('File saved.');await expect(page.getByLabel('Care notes')).toHaveValue('Browser treatment note');
   expect(ok(await clinic.api.state()).attachments.find(f=>f.visitId===v.visitId&&f.fileName==='browser-report.png').category).toBe('Report');
@@ -313,7 +333,7 @@ test('catalogue renames cannot silently substitute a different prescribed medici
 test('an expired session closes a protected consultation instead of leaving clinical notes over sign-in',async({page})=>{
   const username=prefix+'-session';ok(await clinic.api.action('staff.create',{username,password,displayName:'QA session clinician',role:'RECEPTION',permissions:['patients.view','clinical.view','clinical.manage','appointments.view']}));const staff=await client(username);
   const p=await patient('QA expired session'),v=await visit(p);
-  await page.context().addCookies((await staff.context.storageState()).cookies);await page.goto(baseURL+'/#/patients/'+p+'/history');await page.getByRole('button',{name:'Open consultation',exact:true}).click();await page.getByLabel('Presenting complaints').fill('QA protected unsaved note');
+  await page.context().addCookies((await staff.context.storageState()).cookies);await page.goto(baseURL+'/#/patients/'+p+'/history');await page.getByRole('button',{name:'Open consultation',exact:true}).click();await page.getByLabel('Patient note',{exact:true}).fill('QA protected unsaved note');
   await staff.context.post('/logout',{data:{},headers:{'X-CSRF-Token':staff.csrf}});
   await page.getByRole('button',{name:'Save draft',exact:true}).click();await expect(page.getByLabel('Username',{exact:true})).toBeVisible();await expect(page.locator('#overlay')).toBeEmpty();
 });
@@ -321,7 +341,7 @@ test('an expired session closes a protected consultation instead of leaving clin
 
 test('a clinician records food timing and an as-needed condition without a prescription unit selector',async({page})=>{
  await setting('N');const p=await patient('QA as-needed clinical patient'),v=await visit(p);await page.context().addCookies((await clinic.api.context.storageState()).cookies);await page.goto(baseURL+'/#/patients/'+p+'/profile');await page.locator('.patient-care-history').getByRole('button',{name:'Record visit',exact:true}).click();
- await page.getByLabel('Presenting complaints').fill('QA reported complaint');await page.getByLabel('Diagnosis',{exact:true}).fill('QA clinician assessment');await page.getByRole('button',{name:'Add medicine',exact:true}).click();await page.getByLabel('Medicine name',{exact:true}).fill('QA when-needed medicine');await expect(page.locator('#clinical-medications').getByLabel('Unit',{exact:true})).toHaveCount(0);
+ await page.getByLabel('Patient note',{exact:true}).fill('QA reported complaint and clinician assessment');await page.getByRole('button',{name:'Add medicine',exact:true}).click();await page.getByLabel('Medicine name',{exact:true}).fill('QA when-needed medicine');await expect(page.locator('#clinical-medications').getByLabel('Unit',{exact:true})).toHaveCount(0);
  await page.getByLabel('Dose',{exact:true}).fill('QA prescribed dose');await page.getByLabel('Duration',{exact:true}).fill('QA prescribed duration');await page.getByLabel('Food timing · optional',{exact:true}).selectOption('Before food');await page.getByLabel('Only when needed for · optional',{exact:true}).fill('pain');await page.getByRole('button',{name:'Complete visit',exact:true}).click();await expect(page.getByRole('dialog')).toHaveCount(0);
  const snapshot=ok(await clinic.api.state()),stored=JSON.parse(snapshot.visits.find(x=>x.visitId===v.visitId).medicationsJson)[0];expect(stored).toMatchObject({unit:'item',mealTiming:'Before food',asNeededFor:'pain',frequency:''});
  await page.getByRole('tab',{name:'Prescriptions',exact:true}).click();await expect(page.locator('#care-prescriptions')).toContainText('Before food');await page.getByRole('button',{name:'Print prescription',exact:true}).click();await expect(page.getByRole('dialog')).toContainText('Only when needed for: pain');await page.getByRole('button',{name:'Close dialog',exact:true}).click();

@@ -186,7 +186,7 @@ test("patient → appointment → clinical history → credit bill → receipt, 
   await page
     .getByLabel("Full name", { exact: true })
     .fill("QA patient — fictional");
-  await page.getByLabel("Date of birth").fill("1990-01-15");
+  await page.getByLabel("Age (years)").fill("36");
   await page.getByLabel("Sex", { exact: true }).selectOption("Female");
   await page.getByLabel("Phone number", { exact: true }).fill("0000000000");
   await page

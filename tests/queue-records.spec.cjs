@@ -142,13 +142,58 @@ async function open(page,route,api=clinic.api){await page.context().addCookies((
 async function clearActive(){const s=await state();for(const e of s.queue.filter(e=>['Waiting','Called'].includes(e.status)))ok(await clinic.api.action(e.status==='Waiting'?'queue.cancel':'queue.skip',{queueEntryId:e.queueEntryId}));}
 test.beforeEach(clearActive);
 
+test('waiting patients can be marked done or not appeared without interrupting the current patient', async ({ page }) => {
+ const expectPage = expect.configure({ timeout: 45000 });
+ const addToken = async name => ok(await clinic.api.action('queue.join', { patientId: await patient(name) })).id;
+ const current = await addToken('QA current patient for waiting actions');
+ const done = await addToken('QA completed directly from waiting');
+ const absent = await addToken('QA did not appear while waiting');
+ const initial = await state();
+ expect(ok(await clinic.api.action('queue.callNext', { queueDate: initial.queueDate })).id).toBe(current);
+
+ await open(page, 'queue');
+ const draft = page.getByLabel('Completion note · optional', { exact: true });
+ await draft.fill('QA note for current patient only');
+ const waitingRow = id => page.locator(`#queue-waiting [data-queue-id="${id}"]`);
+ await waitingRow(done).getByRole('button', { name: 'Done', exact: true }).click();
+ await expectPage(waitingRow(done)).toHaveCount(0);
+ await expectPage(page.locator('#queue-completed')).toContainText('QA completed directly from waiting');
+ await expectPage(draft).toHaveValue('QA note for current patient only');
+
+ await waitingRow(absent).getByRole('button', { name: 'Not appeared', exact: true }).click();
+ await expectPage(waitingRow(absent)).toHaveCount(0);
+ await expectPage(page.locator('#queue-current')).toContainText('QA current patient for waiting actions');
+ await expectPage(page.locator('#queue-completed')).not.toContainText('QA did not appear while waiting');
+ const finished = await entry(done);
+ const skipped = await entry(absent);
+ expect(finished.status).toBe('Completed');
+ expect(skipped.status).toBe('Skipped');
+ expect(finished.finishedAt).toBeTruthy();
+ expect(skipped.finishedAt).toBeTruthy();
+ expect(finished.calledAt ?? null).toBeNull();
+ expect(skipped.calledAt ?? null).toBeNull();
+ expect(finished.completionNote || '').toBe('');
+ expect((await state()).visits).toHaveLength(initial.visits.length);
+
+ await page.getByRole('link', { name: 'Not appeared', exact: true }).click();
+ const notAppeared = page.locator('#queue-not-appeared');
+ await expectPage(notAppeared).toContainText('QA did not appear while waiting');
+ await page.reload();
+ await expectPage(notAppeared).toContainText('QA did not appear while waiting');
+ await expectPage(notAppeared).not.toContainText('QA completed directly from waiting');
+ await page.getByRole('link', { name: 'All queue records', exact: true }).click();
+ await page.getByLabel('Queue status', { exact: true }).selectOption({ label: 'Not appeared' });
+ await expectPage(page.locator(`[data-record-id="${absent}"]`)).toContainText('Not appeared');
+ await expectPage(page.locator(`[data-record-id="${done}"]`)).toHaveCount(0);
+});
+
 test('reception records a patient reason once, completes the token with a note and sees all recorded times',async({page})=>{
  const errors=[];page.on('pageerror',e=>errors.push(e.message));await open(page,'queue');
  await page.getByRole('button',{name:'Add patient',exact:true}).click();
  await page.getByLabel('Reason for visit · optional',{exact:true}).fill('QA follow-up review');
  await page.getByRole('button',{name:'Register new patient',exact:true}).click();
  await expect(page.getByLabel('Reason for visit · optional',{exact:true})).toHaveValue('QA follow-up review');
- await page.getByLabel('Full name',{exact:true}).fill('QA queue reason patient');await page.getByLabel('Date of birth',{exact:true}).fill('1990-01-01');await page.getByLabel('Sex',{exact:true}).selectOption('Unknown');await page.getByLabel('Phone number',{exact:true}).fill('0000000000');
+ await page.getByLabel('Full name',{exact:true}).fill('QA queue reason patient');await page.getByLabel('Age (years)',{exact:true}).fill('36');await page.getByLabel('Sex',{exact:true}).selectOption('Unknown');await page.getByLabel('Phone number',{exact:true}).fill('0000000000');
  await page.getByRole('button',{name:'Give token',exact:true}).click();await expect(page.getByRole('dialog')).toHaveCount(0);
  const s=await state(),p=s.patients.find(p=>p.name==='QA queue reason patient'),e=s.queue.find(e=>e.patientId===p.patientId);
  expect(e.reason).toBe('QA follow-up review');expect(p.reason).toBeUndefined();await expect(page.locator('#queue-waiting')).toContainText('QA follow-up review');

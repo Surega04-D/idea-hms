@@ -175,7 +175,7 @@ test('appointment Start visit links and completes the existing waiting check-in 
  await open(page,'appointments');await page.getByRole('button',{name:'Start visit',exact:true}).click();await expect(page.getByRole('dialog')).toBeVisible();
  let s=ok(await clinic.api.state()),v=s.visits.find(v=>v.appointmentId===appt);
  expect.soft(v.queueEntryId).toBe(token.queueEntryId);expect.soft(s.queue.find(e=>e.queueEntryId===token.queueEntryId).status).toBe('Called');
- await page.getByLabel('Presenting complaints').fill('QA waiting complaint');await page.getByLabel('Diagnosis',{exact:true}).fill('QA waiting diagnosis');await page.getByLabel('Prepare bill for reception when finished').uncheck();await page.getByRole('button',{name:'Complete visit',exact:true}).click();await expect(page.getByText('QA waiting diagnosis',{exact:true})).toBeVisible();
+ await page.getByLabel('Patient note',{exact:true}).fill('QA waiting complaint and diagnosis');await page.getByLabel('Vitals',{exact:true}).fill('QA recorded vitals');await page.getByLabel('Prepare bill for reception when finished').uncheck();await page.getByRole('button',{name:'Complete visit',exact:true}).click();await expect(page.getByText('QA waiting complaint and diagnosis',{exact:true})).toBeVisible();await expect(page.getByText('QA recorded vitals',{exact:true})).toBeVisible();
  s=ok(await clinic.api.state());expect(s.appointments.find(a=>a.appointmentId===appt).status).toBe('Completed');expect(s.queue.find(e=>e.queueEntryId===token.queueEntryId).status).toBe('Completed');
 });
 

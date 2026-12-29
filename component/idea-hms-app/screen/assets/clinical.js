@@ -6,14 +6,24 @@ export function createClinicalWorkflow(b) {
   const $=(s,root=document)=>root.querySelector(s), $$=(s,root=document)=>[...root.querySelectorAll(s)];
   const parse=(value,fallback=[])=>{try{return value?JSON.parse(value):fallback;}catch{return fallback;}};
   const healthFields=[['conditions','Previous / ongoing conditions'],['previousTreatments','Previous treatments / issues'],['allergies','Allergies / reactions'],['currentMedicines','Current medicines'],['operations','Past operations'],['familyHistory','Family history']];
+  const visitNoteFields=[['complaints','Complaints'],['history','Relevant history'],['allergies','Allergies'],['diagnosis','Diagnosis'],['prescription','Prescription / treatment'],['plan','Plan & advice']];
+  const combineNotes=(record,fields)=>fields.filter(([key])=>record[key]).map(([key,label])=>`${label}: ${record[key]}`).join('\n\n');
+  const historyNote=history=>history.note??combineNotes(history,healthFields);
+  const visitNote=visit=>visit.patientNote??combineNotes(visit,visitNoteFields);
   const pharmacy=()=>b.state.clinic.pharmacyEnabled!=='N';
   function healthForm(patient={}) {
-    return `<details class="sop-section mt"><summary>Health history <span class="muted small">optional</span></summary><p class="muted small">Record what the patient reports. Leave unknown details blank.</p><div class="form-grid">${healthFields.map(([key,label])=>area(label,`health_${key}`,patient.healthHistory?.[key]||'','maxlength="5000"')).join('')}</div></details>`;
+    const history=patient.healthHistory||{};
+    return `<details class="sop-section mt"><summary>Health history <span class="muted small">optional</span></summary>
+      <div class="form-grid clinical-note-fields">
+        ${area('Patient note','healthNote',historyNote(history),'maxlength="35000"',false)}
+        ${area('Vitals','healthVitals',history.vitals,'maxlength="10000"',false)}
+      </div>
+    </details>`;
   }
-  const readHealth=data=>Object.fromEntries(healthFields.map(([key])=>[key,data[`health_${key}`]||'']));
   function healthView(history={}) {
-    const fields=healthFields.filter(([key])=>history[key]);
-    return `<details class="sop-section mt"><summary>Health history</summary>${fields.length?`<dl class="visit-fields">${fields.map(([key,label])=>`<div><dt>${label}</dt><dd>${esc(history[key])}</dd></div>`).join('')}</dl>`:'<p class="muted small">No history recorded. Confirm allergies and current medicines with the patient.</p>'}</details>`;
+    const fields=[['Patient note',historyNote(history)],['Vitals',history.vitals]].filter(([,value])=>value);
+    if (!fields.length) return '';
+    return `<details class="sop-section mt"><summary>Patient background</summary><dl class="visit-fields">${fields.map(([label,value])=>`<div><dt>${label}</dt><dd>${esc(value)}</dd></div>`).join('')}</dl></details>`;
   }
   function medicineDirectionsForm(m) {
     const food=select('Food timing · optional','clinicalFood',[['','Not specified'],'Before food','After food','With food'],m.mealTiming||'','data-clinical="mealTiming"');
@@ -407,5 +417,5 @@ export function createClinicalWorkflow(b) {
       }catch(error){input.checked=false;b.notify(error.message);}
     });
   }
-  return {templateTools,templateListContent,healthForm,readHealth,healthView,editor,readRows,bindEditor,visitDetails,prescription,pending,supplyEditor,careNoteEditor,clinicianPicker,updateTags,linkMedicine,unlinkMedicine,billOnlyHistory,billingHistoryCard,prescriptionHistoryCard,filesHistory,readBillCare,updateBillSources,handle,bindBill,pharmacy};
+  return {templateTools,templateListContent,healthForm,healthView,visitNote,editor,readRows,bindEditor,visitDetails,prescription,pending,supplyEditor,careNoteEditor,clinicianPicker,updateTags,linkMedicine,unlinkMedicine,billOnlyHistory,billingHistoryCard,prescriptionHistoryCard,filesHistory,readBillCare,updateBillSources,handle,bindBill,pharmacy};
 }

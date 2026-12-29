@@ -191,13 +191,12 @@ test("a stale clinical drawer keeps typed notes and reports a conflict",async({p
  const v=await visit("QA two clinical editors");
  await open(page,`patients/${v.p}/history`);
  await page.getByRole("button",{name:"Open consultation",exact:true}).click();
- await page.getByLabel("Presenting complaints",{exact:true}).fill("QA locally typed complaint");
- await page.getByLabel("Plan & advice",{exact:true}).fill("QA unsaved local advice");
+ await page.getByLabel("Patient note",{exact:true}).fill("QA locally typed complaint and unsaved advice");
  ok(await clinic.api.action("visit.save",{visitId:v.id,revision:v.revision,complaints:"QA colleague complaint",diagnosis:"QA colleague diagnosis",plan:"QA colleague advice",complete:false}));
  await page.getByRole("button",{name:"Save draft",exact:true}).click();
  await expect(page.getByRole("dialog")).toBeVisible();
  await expect(page.getByRole("alert")).toContainText("changed");
- await expect(page.getByLabel("Plan & advice",{exact:true})).toHaveValue("QA unsaved local advice");
+ await expect(page.getByLabel("Patient note",{exact:true})).toHaveValue("QA locally typed complaint and unsaved advice");
  expect((await savedVisit(v.id)).diagnosis).toBe("QA colleague diagnosis");
  await page.screenshot({path:"output/qa/clinical-conflict-kept-notes.png",fullPage:true});
  await page.getByRole("button",{name:"Close dialog",exact:true}).click();
@@ -231,14 +230,14 @@ test("a saved follow-up-only draft shows the date in clinical history",async({pa
  await page.screenshot({path:"output/qa/clinical-followup-visible.png",fullPage:true});
 });
 
-test("Not here skips the called token without counting it as completed",async({page})=>{
+test("Not appeared removes the called token without counting it as completed",async({page})=>{
  const a=await patient("QA absent queued patient"), b=await patient("QA next queued patient");
  const first=ok(await clinic.api.action("queue.join",{patientId:a})).id, second=ok(await clinic.api.action("queue.join",{patientId:b})).id;
  ok(await clinic.api.action("queue.callNext",{queueDate:date}));
  const before=(await clinic.api.state()).queueSummary.completed;
  await open(page,"queue");
- await page.locator("#queue-current").getByRole("button",{name:"Not here",exact:true}).click();
- await expect(page.locator("#toast")).toContainText("skipped");
+ await page.locator("#queue-current").getByRole("button",{name:"Not appeared",exact:true}).click();
+ await expect(page.locator("#toast")).toContainText("marked as not appeared");
  let state=await clinic.api.state();expect(state.queue.find(e=>e.queueEntryId===first).status).toBe("Skipped");expect(state.queueSummary.completed).toBe(before);
  await page.getByRole("button",{name:"Call next",exact:true}).click();
  await expect(page.locator("#queue-current")).toContainText("QA next queued patient");

@@ -31,6 +31,7 @@
     <field name="appointmentId" type="id"/>
     <field name="tokenNumber" type="number-integer"/>
     <field name="priorityOrder" type="number-integer"/>
+    <field name="isUrgent" type="text-indicator" default="'N'"/>
     <field name="completionNote" type="text-medium"/>
     <field name="status" type="text-short" default="'Waiting'"/>
     <field name="arrivedAt" type="date-time"/>

@@ -23,6 +23,7 @@
     <field name="healthSnapshotJson" type="text-long"/>
     <field name="treatmentsJson" type="text-long"/>
     <field name="medicationsJson" type="text-long"/>
+    <field name="patientNote" type="text-long"/>
     <field name="complaints" type="text-long"/>
     <field name="history" type="text-long"/>
     <field name="allergies" type="text-long"/>
