@@ -136,7 +136,7 @@ let clinic;
 test.setTimeout(180000);
 test.beforeAll(async()=>{clinic=await tenant('a');});
 const state=async()=>(await clinic.api.state());
-const patient=async(name)=>ok(await clinic.api.action('patient.save',{name,phone:'0000000000',birthDate:'1990-01-01',sex:'Unknown'})).id;
+const patient=async(name,phone='0000000000')=>ok(await clinic.api.action('patient.save',{name,phone,birthDate:'1990-01-01',sex:'Unknown'})).id;
 const entry=async(id)=>(await state()).queue.find(e=>e.queueEntryId===id);
 async function open(page,route,api=clinic.api){await page.context().addCookies((await api.context.storageState()).cookies);await page.goto(`${baseURL}/#/${route}`);}
 async function clearActive(){const s=await state();for(const e of s.queue.filter(e=>['Waiting','Called'].includes(e.status)))ok(await clinic.api.action(e.status==='Waiting'?'queue.cancel':'queue.skip',{queueEntryId:e.queueEntryId}));}
@@ -144,10 +144,10 @@ test.beforeEach(clearActive);
 
 test('waiting patients can be marked done or not appeared without interrupting the current patient', async ({ page }) => {
  const expectPage = expect.configure({ timeout: 45000 });
- const addToken = async name => ok(await clinic.api.action('queue.join', { patientId: await patient(name) })).id;
- const current = await addToken('QA current patient for waiting actions');
- const done = await addToken('QA completed directly from waiting');
- const absent = await addToken('QA did not appear while waiting');
+ const addToken = async (name, phone) => ok(await clinic.api.action('queue.join', { patientId: await patient(name, phone) })).id;
+ const current = await addToken('QA current patient for waiting actions', '0000000001');
+ const done = await addToken('QA completed directly from waiting', '0000000002');
+ const absent = await addToken('QA did not appear while waiting', '0000000003');
  const initial = await state();
  expect(ok(await clinic.api.action('queue.callNext', { queueDate: initial.queueDate })).id).toBe(current);
 
