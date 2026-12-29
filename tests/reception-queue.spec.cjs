@@ -146,9 +146,12 @@ test("reception registers a patient, gives a token and calls the next patient",a
   await page.goto(`${baseURL}/#/queue`);
   await expect(page.getByRole("heading",{name:"Queue",exact:true})).toBeVisible();
   await page.getByRole("button",{name:"Add patient",exact:true}).click();
+  await expect(page.getByRole("button",{name:"Register new patient",exact:true})).toHaveClass(/\bsmall\b/);
   await page.getByRole("button",{name:"Register new patient",exact:true}).click();
+  await expect(page.getByRole("checkbox",{name:"Has hospital card",exact:true})).not.toBeChecked();
+  await page.getByRole("checkbox",{name:"Has hospital card",exact:true}).check();
   await page.getByLabel("Full name",{exact:true}).fill("QA queue walk-in");
-  await page.getByLabel("Date of birth",{exact:true}).fill("1990-01-01");
+  await page.getByLabel("Age (years)",{exact:true}).fill("36");
   await page.getByLabel("Sex",{exact:true}).selectOption("Female");
   await page.getByRole("textbox",{name:/^Address/}).fill("QA full patient address");
   await page.getByLabel("Phone number",{exact:true}).fill("0000000000");
@@ -156,12 +159,14 @@ test("reception registers a patient, gives a token and calls the next patient",a
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(page.locator("#queue-waiting")).toContainText("QA queue walk-in");
   let state=await clinic.api.state();const item=state.queue.find(q=>q.patientId===state.patients.find(p=>p.name==="QA queue walk-in").patientId);
-  expect(state.patients.find(p=>p.patientId===item.patientId)).toMatchObject({sex:"Female",address:"QA full patient address"});
+  expect(state.patients.find(p=>p.patientId===item.patientId)).toMatchObject({sex:"Female",address:"QA full patient address",hasHospitalCard:"Y"});
   expect(Number(item.tokenNumber)).toBe(1);expect(item.status).toBe("Waiting");expect(item.arrivedAt).toBeTruthy();
   const waiting=page.locator("#queue-waiting");
   await expect(waiting.locator("tbody tr")).toHaveCount(1);
-  await waiting.getByRole("button",{name:"Move to front",exact:true}).click();
+  await expect(waiting.locator(".queue-card-dot")).toBeVisible();
+  await waiting.getByRole("button",{name:"Mark as urgent",exact:true}).click();
   await expect(waiting.getByText("Urgent",{exact:true})).toBeVisible();
+  await waiting.getByRole("button",{name:"Move to front",exact:true}).click();
   await expect(waiting.getByRole("button",{name:"Undo priority",exact:true})).toBeVisible();
   await page.getByRole("button",{name:"Call next",exact:true}).click();
   await expect(page.locator("#queue-current")).toContainText("QA queue walk-in");
@@ -194,7 +199,7 @@ test("a receptionist calls and finishes patients without entering consultation d
   await page.context().addCookies((await reception.context.storageState()).cookies);await page.goto(`${baseURL}/#/queue`);await page.reload();
   await page.getByRole("button",{name:"Call next",exact:true}).click();await expect(page.locator("#queue-current")).toContainText("QA reception workflow patient");
   await expect(page.getByRole("dialog")).toHaveCount(0);await expect(page.getByRole("button",{name:/^(Start visit|Open visit)$/})).toHaveCount(0);
-  await expect(page.getByLabel("Presenting complaints")).toHaveCount(0);await expect(page.getByLabel("Diagnosis",{exact:true})).toHaveCount(0);
+  await expect(page.getByLabel("Patient note",{exact:true})).toHaveCount(0);await expect(page.getByLabel("Vitals",{exact:true})).toHaveCount(0);
   expect((await clinic.api.state()).visits).toHaveLength(before);expect((await entry(id)).status).toBe("Called");
   await page.screenshot({path:".local/reception-only-queue.png",animations:"disabled",fullPage:true});
   await page.getByRole("button",{name:"Done",exact:true}).click();await expect(page.locator("#queue-current")).not.toContainText("QA reception workflow patient");
@@ -209,15 +214,16 @@ test("one clinic queue uses arrival order and serializes simultaneous calls",asy
   expect(ok(await clinic.api.action("queue.join",{patientId:a})).id).toBe(first);
   const results=await Promise.all([clinic.api.action("queue.callNext",{queueDate}),clinic.api.action("queue.callNext",{queueDate})]);
   expect(results.filter(r=>r.ok),JSON.stringify(results)).toHaveLength(1);expect(results.find(r=>r.ok).id).toBe(first);
-  denied(await clinic.api.action("queue.finish",{queueEntryId:second}));
+  expect((await entry(second)).status).toBe("Waiting");
   const skipKey=crypto.randomUUID();ok(await clinic.api.action("queue.skip",{queueEntryId:first},skipKey));
   expect((await clinic.api.action("queue.skip",{queueEntryId:first},skipKey)).replayed).toBe(true);
+  denied(await clinic.api.action("queue.finish",{queueEntryId:first}));
   const callKey=crypto.randomUUID();expect(ok(await clinic.api.action("queue.callNext",{queueDate},callKey)).id).toBe(second);
   expect((await clinic.api.action("queue.callNext",{queueDate},callKey)).replayed).toBe(true);
   ok(await clinic.api.action("queue.finish",{queueEntryId:second}));
 });
 
-test("urgent patients move ahead of the waiting queue and can return to arrival order",async({page})=>{
+test("urgency and moving to the front are independent and reversible",async({page})=>{
   const names=["QA patient already called","QA patient waiting first","QA patient moved by mistake","QA urgent patient"];
   const ids=[];
   for(const name of names) ids.push(ok(await clinic.api.action("queue.join",{patientId:await createPatient(name)})).id);
@@ -233,12 +239,33 @@ test("urgent patients move ahead of the waiting queue and can return to arrival 
   const rows=page.locator("#queue-waiting tbody tr");
   const priorityRow=page.locator(`[data-queue-id="${undo}"]`);
   await expect(rows.first()).toContainText(names[3]);
+  await expect(rows.first().getByText("Normal",{exact:true})).toBeVisible();
+  await expect(rows.first().getByRole("button",{name:"Move to front",exact:true})).toBeDisabled();
+  await expect(rows.first().getByRole("button",{name:"Mark as urgent",exact:true})).toBeEnabled();
+  const patientCell=priorityRow.getByRole("cell").filter({hasText:names[2]});
+  const actionsCell=priorityRow.getByRole("cell").filter({has:page.getByRole("button",{name:"Done",exact:true})});
+  await expect(patientCell.getByRole("button",{name:"Move to front",exact:true})).toBeVisible();
+  await expect(patientCell.getByRole("button",{name:"Mark as urgent",exact:true})).toBeEnabled();
+  await expect(actionsCell.getByRole("button",{name:"Not appeared",exact:true})).toBeVisible();
+  await expect(actionsCell.getByRole("button")).toHaveCount(2);
+  const nameBox=await patientCell.getByText(names[2],{exact:true}).boundingBox();
+  const moveBox=await patientCell.getByRole("button",{name:"Move to front",exact:true}).boundingBox();
+  const doneBox=await actionsCell.getByRole("button",{name:"Done",exact:true}).boundingBox();
+  const absentBox=await actionsCell.getByRole("button",{name:"Not appeared",exact:true}).boundingBox();
+  expect(moveBox.y).toBeGreaterThan(nameBox.y+nameBox.height);
+  expect(doneBox.y).toBe(absentBox.y);
+  expect(doneBox.width).toBeCloseTo(absentBox.width,0);
+  await patientCell.getByRole("button",{name:"Mark as urgent",exact:true}).click();
+  await expect(priorityRow.getByText("Urgent",{exact:true})).toBeVisible();
+  await expect(rows.first()).toContainText(names[3]);
+  await expect(rows.nth(2)).toContainText(names[2]);
   await priorityRow.getByRole("button",{name:"Move to front",exact:true}).click();
   await expect(rows.first()).toContainText(names[2]);
   await expect(rows.first()).toContainText("Urgent");
   expect((await clinic.api.action("queue.moveToFront",payload,key)).replayed).toBe(true);
   await page.reload();
   await expect(rows.first()).toContainText(names[2]);
+  await expect(priorityRow.getByText("Urgent",{exact:true})).toBeVisible();
   await expect(page.locator("#queue-current")).toContainText(names[0]);
   await expect(page.getByRole("button",{name:"Call next",exact:true})).toHaveCount(0);
   await priorityRow.getByRole("button",{name:"Undo priority",exact:true}).click();
@@ -246,15 +273,23 @@ test("urgent patients move ahead of the waiting queue and can return to arrival 
   await expect(rows.nth(1)).toContainText(names[1]);
   await expect(rows.nth(2)).toContainText(names[2]);
   expect(await entry(urgent)).toMatchObject({tokenNumber:before.tokenNumber,arrivedAt:before.arrivedAt,status:"Waiting"});
+  await expect(priorityRow.getByText("Urgent",{exact:true})).toBeVisible();
+  await priorityRow.getByRole("button",{name:"Mark as normal",exact:true}).click();
+  await expect(priorityRow.getByText("Normal",{exact:true})).toBeVisible();
+  expect(await entry(undo)).toMatchObject({isUrgent:"N"});
+  await rows.first().getByRole("button",{name:"Mark as urgent",exact:true}).click();
+  await expect(rows.first().getByText("Urgent",{exact:true})).toBeVisible();
 
   await page.setViewportSize({width:390,height:844});
   await expect(rows.first().getByRole("button",{name:"Undo priority",exact:true})).toBeVisible();
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
-  await page.getByRole("button",{name:"Done",exact:true}).click();
+  await page.locator("#queue-current").getByRole("button",{name:"Done",exact:true}).click();
   await page.getByRole("button",{name:"Call next",exact:true}).click();
   await expect(page.locator("#queue-current")).toContainText(names[3]);
+  await expect(page.locator("#queue-current").getByText("Urgent",{exact:true})).toBeVisible();
   denied(await clinic.api.action("queue.clearPriority",payload));
-  await page.getByRole("button",{name:"Done",exact:true}).click();
+  denied(await clinic.api.action("queue.setUrgency",{...payload,urgent:false}));
+  await page.locator("#queue-current").getByRole("button",{name:"Done",exact:true}).click();
   await expect(page.getByRole("button",{name:"Call next",exact:true})).toBeEnabled();
   for(const id of [first,undo]){
     expect(ok(await clinic.api.action("queue.callNext",{queueDate})).id).toBe(id);

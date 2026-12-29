@@ -474,12 +474,12 @@ test("patient and amount mistakes are refused with the real reason", async () =>
 });
 
 test("the same patient cannot be registered twice, and a likely match warns first", async ({page}) => {
-  const phone="9811122233",person={name:"QA Twin <b>One</b>",phone,birthDate:"1988-04-09",sex:"Female"};
+  const phone="9811122233",person={name:"QA Twin <b>One</b>",phone,ageYears:38,sex:"Female"};
   const existing=ok(await clinic.api.action("patient.save",person)).id;
   const count=async()=>(await clinic.api.state()).patients.length,before=await count();
   // Refused by the service from both registration routes, however it is typed. Editing the record still works.
   for(const action of ["patient.save","queue.register"])
-    expect((await clinic.api.action(action,{...person,name:"  qa twin  <B>one</B>",phone:"+91 98111 22233",birthDate:"1991-01-01"})).error).toContain("already registered as IH-");
+    expect((await clinic.api.action(action,{...person,name:"  qa twin  <B>one</B>",phone:"+91 98111 22233",ageYears:35})).error).toContain("already registered as IH-");
   ok(await clinic.api.action("patient.save",{...person,patientId:existing,address:"QA street"}));
   const other=await newPatient("QA Renamed");
   expect((await clinic.api.action("patient.save",{...person,patientId:other})).error).toContain("already registered as IH-");
@@ -489,16 +489,16 @@ test("the same patient cannot be registered twice, and a likely match warns firs
   expect(await count()).toBe(before+2);
   await openAsOwner(page,"patients");
   const dialog=page.getByRole("dialog"),save=dialog.locator("button[type=submit]"),alert=dialog.getByRole("alert");
-  const fill=async(name,number,birth)=>{
+  const fill=async(name,number,age)=>{
     await page.locator(".page-head").getByRole("button",{name:"Register patient",exact:true}).click();
     await dialog.locator('[name="name"]').fill(name);await dialog.locator('[name="phone"]').fill(number);
-    await dialog.locator('[name="birthDate"]').fill(birth);await dialog.locator('[name="sex"]').selectOption("Female");
+    await dialog.getByLabel("Age (years)",{exact:true}).fill(String(age));await dialog.locator('[name="sex"]').selectOption("Female");
     await save.click();
   };
-  await fill("QA Short Number","98111",person.birthDate);
+  await fill("QA Short Number","98111",person.ageYears);
   expect(await dialog.locator('[name="phone"]').evaluate(e=>e.validity.patternMismatch)).toBe(true);
   await dialog.getByRole("button",{name:"Cancel",exact:true}).click();
-  await fill("qa twin <b>one</b>","+91 98111-22233","1991-01-01");
+  await fill("qa twin <b>one</b>","+91 98111-22233",35);
   await expect(alert).toContainText("This patient is already registered");
   await expect(alert).toContainText("QA Twin <b>One</b>");
   await page.screenshot({path:"output/qa/duplicate-patient.png"});
@@ -508,16 +508,16 @@ test("the same patient cannot be registered twice, and a likely match warns firs
   await alert.getByRole("link").first().click();
   await expect(page).toHaveURL(new RegExp(`patients/${existing}/profile`));
   await expect(dialog).toHaveCount(0);
-  // A twin shares phone and birth date: warn, then allow.
+  // A twin shares phone and age: warn, then allow.
   await page.goto(`${baseURL}/#/patients`);
-  await fill("QA Twin Two",phone,person.birthDate);
+  await fill("QA Twin Two",phone,person.ageYears);
   await expect(alert).toContainText("may already be registered");
   await expect(save).toHaveText("Save as new patient");
   await save.click();
   await expect(dialog).toHaveCount(0);
   // A relative sharing only the phone number is not flagged.
   await page.goto(`${baseURL}/#/patients`);
-  await fill("QA Relative",phone,"2015-06-07");
+  await fill("QA Relative",phone,11);
   await expect(dialog).toHaveCount(0);
   expect(await count()).toBe(before+4);
 });

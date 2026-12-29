@@ -186,7 +186,7 @@ test("patient → appointment → clinical history → credit bill → receipt, 
   await page
     .getByLabel("Full name", { exact: true })
     .fill("QA patient — fictional");
-  await page.getByLabel("Date of birth").fill("1990-01-15");
+  await page.getByLabel("Age (years)").fill("36");
   await page.getByLabel("Sex", { exact: true }).selectOption("Female");
   await page.getByLabel("Phone number", { exact: true }).fill("0000000000");
   await page
@@ -506,7 +506,9 @@ test("patient → appointment → clinical history → credit bill → receipt, 
   await page.goto(`/#/patients/${testPatientId}/history`);
   await page.reload();
   await expect(
-    page.getByText("Fictional verification diagnosis", { exact: true }),
+    page.getByRole("definition").filter({
+      hasText: "Diagnosis: Fictional verification diagnosis",
+    }),
   ).toBeVisible();
   await expect(
     page.getByText("Fictional amendment for verification.", { exact: false }),

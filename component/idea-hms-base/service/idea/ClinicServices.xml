@@ -16,8 +16,15 @@
       boolean billing = has('billing.view')
       def clinic = ec.entity.find('idea.hms.Clinic').condition('organizationPartyId',org).disableAuthz().one()
       def patientRecords=has('patients.view') ? rows('Patient') : []
-      def patients = has('patients.view') ? patientRecords.collect { clean(it,['patientId','mrn','name','birthDate','sex','phone','address','createdAt']) } : []
-      if (clinical || has('patients.manage')) patients.each { p -> def original=patientRecords.find { it.patientId==p.patientId }; p.healthHistory=original?.healthHistoryJson ? new groovy.json.JsonSlurper().parseText(original.healthHistoryJson) : [:] }
+      def patients = has('patients.view') ? patientRecords.collect { clean(it,['patientId','mrn','name','birthDate','ageYears','sex','phone','address','hasHospitalCard','createdAt']) } : []
+      if (clinical || has('patients.manage')) patients.each { p ->
+        def original=patientRecords.find { it.patientId==p.patientId }
+        p.healthHistory=original?.healthHistoryJson ? new groovy.json.JsonSlurper().parseText(original.healthHistoryJson) : [:]
+        if (!clinical) {
+          p.healthHistory.remove('note')
+          p.healthHistory.remove('vitals')
+        }
+      }
       def memberships = has('patients.view') || access.role == 'OWNER' ? rows('Membership') : []
       // Historical attribution survives staff deactivation; only active members remain selectable.
       def memberNames = memberships.collectEntries { [(it.userId):it.displayName] }
@@ -34,7 +41,7 @@
       def appointments = has('appointments.view') ? appointmentRecords.collect { clean(it,['appointmentId','patientId','doctorUserId','startsAt','endsAt','reason','status']) } : []
       def queueNow=ec.user.nowTimestamp
       def queueDate=java.sql.Date.valueOf(queueNow.toLocalDateTime().toLocalDate())
-      def queueFields=['queueEntryId','patientId','queueDate','tokenNumber','priorityOrder','arrivalType','appointmentId','reason','completionNote','status','arrivedAt','calledAt','finishedAt']
+      def queueFields=['queueEntryId','patientId','queueDate','tokenNumber','priorityOrder','isUrgent','arrivalType','appointmentId','reason','completionNote','status','arrivedAt','calledAt','finishedAt']
       def readQueue = { day -> has('appointments.view') ? ec.entity.find('idea.hms.QueueEntry').condition('organizationPartyId',org).condition('queueDate',day).disableAuthz().useCache(false).list().collect { clean(new LinkedHashMap(it),queueFields) } : [] }
       def queue=readQueue(queueDate)
       def recordDay=queueDate
@@ -42,7 +49,7 @@
       def queueRecords=recordDay == queueDate ? queue : readQueue(recordDay)
       def queueSummary=[total:queueRecords.size(),walkIns:queueRecords.count { it.arrivalType == 'Walk-in' },appointments:queueRecords.count { it.arrivalType == 'Appointment' },completed:queueRecords.count { it.status == 'Completed' },waiting:queueRecords.count { it.status in ['Waiting','Called'] },called:queueRecords.count { it.status=='Called' },skipped:queueRecords.count { it.status=='Skipped' },cancelled:queueRecords.count { it.status=='Cancelled' },unrecorded:queueRecords.count { !it.arrivalType }]
       def visitRecords = clinical || has('appointments.view') ? rows('Visit') : []
-      def visits = clinical ? visitRecords.collect { clean(it,['visitId','patientId','appointmentId','doctorUserId','status','revision','queueEntryId','healthSnapshotJson','treatmentsJson','medicationsJson','complaints','history','allergies','vitals','diagnosis','prescription','plan','followUp','startedAt','completedAt']) } : []
+      def visits = clinical ? visitRecords.collect { clean(it,['visitId','patientId','appointmentId','doctorUserId','status','revision','queueEntryId','healthSnapshotJson','treatmentsJson','medicationsJson','patientNote','complaints','history','allergies','vitals','diagnosis','prescription','plan','followUp','startedAt','completedAt']) } : []
       visits.each { it.revision=(it.revision ?: 1) as int }
       def amendments = clinical ? rows('VisitAmendment').collect { clean(it,['amendmentId','visitId','invoiceId','userId','note','createdAt']) } : []
       def catalogue = billing || has('treatments.view') || has('medicines.view') ? rows('ServiceDefinition') : []
@@ -168,7 +175,7 @@
       def actionPermissions=[
         'prescription.template.save':'clinical.manage','prescription.template.archive':'clinical.manage',
         'patient.save':'patients.manage',
-        'appointment.book':'appointments.manage','appointment.reschedule':'appointments.manage','appointment.status':'appointments.manage','queue.reason':'appointments.manage','queue.join':'appointments.manage','queue.register':'appointments.manage','queue.callNext':'appointments.manage','queue.moveToFront':'appointments.manage','queue.clearPriority':'appointments.manage','queue.finish':'appointments.manage','queue.skip':'appointments.manage','queue.cancel':'appointments.manage',
+        'appointment.book':'appointments.manage','appointment.reschedule':'appointments.manage','appointment.status':'appointments.manage','queue.reason':'appointments.manage','queue.join':'appointments.manage','queue.register':'appointments.manage','queue.callNext':'appointments.manage','queue.moveToFront':'appointments.manage','queue.clearPriority':'appointments.manage','queue.setUrgency':'appointments.manage','queue.finish':'appointments.manage','queue.skip':'appointments.manage','queue.cancel':'appointments.manage',
         'attachment.save':'clinical.manage','attachment.archive':'clinical.manage','visit.billDismiss':'billing.manage','visit.start':'clinical.manage','visit.save':'clinical.manage','visit.amend':'clinical.manage','bill.care.amend':'clinical.manage',
         'service.save':'treatments.manage','service.status':'treatments.manage','medicine.save':'medicines.manage','medicine.status':'medicines.manage','medicine.stock.add':'medicines.manage',
         'charge.create':'billing.manage','charge.cancel':'billing.manage',
@@ -502,8 +509,17 @@
         if(value.length()>1000)fail('Keep the '+label+' within 1,000 characters.')
         value
       }
-      def joinQueue = { String patientId, String requestedType=null, String appointmentId=null, String reason=null ->
-        get('Patient','patientId',patientId)
+      def hospitalCard = {
+        if (!payload.containsKey('hasHospitalCard')) return null
+        if (!(payload.hasHospitalCard instanceof Boolean)) fail('Choose whether the patient has a hospital card.')
+        payload.hasHospitalCard ? 'Y' : 'N'
+      }
+      def joinQueue = { String patientId, String requestedType=null, String appointmentId=null, String reason=null, String card=null ->
+        def queuedPatient=get('Patient','patientId',patientId)
+        if (card != null && queuedPatient.hasHospitalCard != card) {
+          queuedPatient.hasHospitalCard=card
+          queuedPatient.update()
+        }
         def entries=todayQueue()
         def active=entries.find { it.patientId == patientId && it.status in ['Waiting','Called'] }
         if (active && !requestedType) { if(reason!=null){active.reason=reason;active.update()};return active.queueEntryId }
@@ -528,6 +544,7 @@
         queueId
       }
       String target
+      Map queueOutcome
       switch (action) {
         case 'prescription.template.save':
         case 'prescription.template.archive': {
@@ -538,12 +555,33 @@
         case 'patient.save': {
           if (action == 'queue.register' && payload.patientId) fail('Choose an existing patient with Add patient instead.')
           def existingPatient=payload.patientId ? get('Patient','patientId',payload.patientId) : null
-          boolean unknownBirthAllowed=existingPatient && !existingPatient.birthDate
-          def fields = [name:text('name',200,true),phone:text('phone',30,true),sex:text('sex',20,true),address:text('address',2000),birthDate:unknownBirthAllowed && !payload.birthDate ? null : date(payload.birthDate)]
+          def fields = [name:text('name',200,true),phone:text('phone',30,true),sex:text('sex',20,true),address:text('address',2000)]
+          String enteredAge=payload.ageYears?.toString()?.trim()
+          if (enteredAge) {
+            if (!(enteredAge ==~ /[0-9]{1,3}/) || enteredAge.toInteger() > 130) fail('Enter a whole-number age from 0 to 130.')
+            fields.ageYears=enteredAge.toInteger()
+          } else if (payload.birthDate) {
+            // Retain existing API callers that still supply a date of birth.
+            fields.birthDate=date(payload.birthDate)
+          } else if (!existingPatient) {
+            fail('Enter the patient age.')
+          }
+          def card=hospitalCard()
+          if (card != null) fields.hasHospitalCard=card
           if(payload.containsKey('healthHistory')){
             if(!(payload.healthHistory instanceof Map))fail('Check the health history.')
-            def health=[:]
-            ['conditions','previousTreatments','allergies','currentMedicines','operations','familyHistory'].each { key -> String value=(payload.healthHistory[key] ?: '').toString().trim();if(value.length()>5000)fail('Keep each health history entry within 5,000 characters.');health[key]=value }
+            if (['note','vitals'].any { payload.healthHistory.containsKey(it) } && !member.permissions.contains('clinical.manage')) {
+              fail('Clinical access is required to record patient notes and vitals.')
+            }
+            def health=existingPatient?.healthHistoryJson ? new groovy.json.JsonSlurper().parseText(existingPatient.healthHistoryJson) : [:]
+            def limits=[conditions:5000,previousTreatments:5000,allergies:5000,currentMedicines:5000,operations:5000,familyHistory:5000,note:35000,vitals:10000]
+            limits.each { key, max ->
+              if (payload.healthHistory.containsKey(key)) {
+                String value=(payload.healthHistory[key] ?: '').toString().trim()
+                if (value.length()>max) fail('Shorten the patient note or vitals before saving.')
+                health[key]=value
+              }
+            }
             fields.healthHistoryJson=groovy.json.JsonOutput.toJson(health)
           }
           if (!(fields.sex in ['Female','Male','Other','Unknown'])) fail('Choose a valid sex.')
@@ -551,6 +589,12 @@
           if (fields.birthDate && fields.birthDate.toLocalDate().year < 1900) fail('Check the birth year. It must be 1900 or later.')
           // Older records may hold other numbers. Leave those editable until the number itself is changed.
           if (fields.phone != existingPatient?.phone && !(fields.phone.replaceAll(/[() .-]/,'') ==~ /([+]?91|0)?[0-9]{10}/)) fail('Enter a 10-digit mobile number.')
+          String requestedMrn=existingPatient ? '' : text('mrn',40).toUpperCase(java.util.Locale.ROOT)
+          def mrnInUse = { String mrn -> query('Patient').condition('mrn',mrn).count() > 0 }
+          if (requestedMrn) {
+            if (!(requestedMrn ==~ /[A-Z0-9][A-Z0-9_\/-]{0,39}/)) fail('Enter a valid patient ID using letters, numbers, hyphens, underscores or slashes.')
+            if (mrnInUse(requestedMrn)) fail('This patient ID already exists. Enter a different ID or leave it blank to assign one automatically.')
+          }
           // One record per person. The clinic lock above also stops two desks registering them together.
           def identity = { row -> String digits=row.phone.toString().replaceAll(/[^0-9]/,''); [row.name.toString().trim().toLowerCase(java.util.Locale.ROOT).replaceAll(/\s+/,' '),digits.length()>10 ? digits.substring(digits.length()-10) : digits] }
           if (!existingPatient || identity(existingPatient) != identity(fields)) {
@@ -560,20 +604,36 @@
           if (payload.patientId) {
             existingPatient.setAll(fields).update(); target = existingPatient.patientId
           } else {
-            target = id(); def number = clinic.nextPatient as int; clinic.nextPatient = number+1; clinic.update()
-            create('Patient',fields+[patientId:target,mrn:'IH-'+number.toString().padLeft(5,'0'),createdAt:now])
+            String mrn=requestedMrn
+            if (!mrn) {
+              int number=clinic.nextPatient as int
+              do {
+                mrn='IH-'+number.toString().padLeft(5,'0')
+                number++
+              } while (mrnInUse(mrn))
+              clinic.nextPatient=number; clinic.update()
+            }
+            target=id()
+            create('Patient',fields+[patientId:target,mrn:mrn,createdAt:now])
           }
           if (action == 'queue.register') target=joinQueue(target,'Walk-in',null,payload.containsKey('reason') ? queueReason(payload.reason) : null)
           break
         }
         case 'queue.join': {
-          target=joinQueue(payload.patientId?.toString(),payload.arrivalType?.toString(),payload.appointmentId?.toString(),payload.containsKey('reason') ? queueReason(payload.reason) : null)
+          target=joinQueue(payload.patientId?.toString(),payload.arrivalType?.toString(),payload.appointmentId?.toString(),payload.containsKey('reason') ? queueReason(payload.reason) : null,hospitalCard())
           break
         }
         case 'queue.reason': {
           def token=get('QueueEntry','queueEntryId',payload.queueEntryId)
           if(token.queueDate!=today || !(token.status in ['Waiting','Called']))fail('The token changed. Edit the reason only for an active token in today’s queue.')
           token.reason=queueReason(payload.reason);token.update();target=token.queueEntryId
+          break
+        }
+        case 'queue.setUrgency': {
+          def token=get('QueueEntry','queueEntryId',payload.queueEntryId)
+          if (token.queueDate != today || token.status != 'Waiting') fail('You can only change urgency for patients waiting in today’s queue.')
+          if (!(payload.urgent instanceof Boolean)) fail('Choose whether the patient is urgent.')
+          token.isUrgent=payload.urgent ? 'Y' : 'N'; token.update(); target=token.queueEntryId
           break
         }
         case 'queue.moveToFront':
@@ -606,11 +666,12 @@
         case 'queue.cancel': {
           def token=get('QueueEntry','queueEntryId',payload.queueEntryId)
           if (token.queueDate != today) fail('This token belongs to another day. Refresh today’s queue.')
-          String expected=action == 'queue.cancel' ? 'Waiting' : 'Called'
-          if (token.status != expected) fail('The token changed. Refresh the queue before continuing.')
+          def activeStatuses=action == 'queue.cancel' ? ['Waiting'] : ['Waiting','Called']
+          if (!(token.status in activeStatuses)) fail('The token changed. Refresh the queue before continuing.')
           token.status=action == 'queue.finish' ? 'Completed' : action == 'queue.skip' ? 'Skipped' : 'Cancelled'
           if(action=='queue.finish')token.completionNote=queueReason(payload.completionNote,'completion note')
           token.finishedAt=now; token.update(); target=token.queueEntryId
+          if (action != 'queue.cancel') queueOutcome=[status:token.status,finishedAt:token.finishedAt,completionNote:token.completionNote]
           break
         }
         case 'appointment.book':
@@ -754,10 +815,17 @@
           if (payload.revision?.toString() != revision.toString()) fail('This consultation changed. Your entries are kept here. Copy any unsaved notes, then refresh and reopen the latest consultation before saving.')
           def fields = [revision:revision+1]
           fields.putAll(ec.service.sync().name('idea.ClinicalWorkflowServices.validate#VisitDetails').parameters([visitId:visit.visitId,payload:payload]).call().details ?: [:])
-          ['complaints','history','allergies','vitals','diagnosis','prescription','plan'].each { fields[it]=text(it,10000) }
+          ['complaints','history','allergies','vitals','diagnosis','prescription','plan'].each {
+            if (payload.containsKey(it)) fields[it]=text(it,10000)
+          }
+          if (payload.containsKey('patientNote')) fields.patientNote=text('patientNote',70000)
           fields.followUp = payload.followUp ? date(payload.followUp) : null
           if (payload.complete == true) {
-            if (!fields.complaints || !fields.diagnosis) fail('Add the complaints and diagnosis before completing the visit.')
+            if (payload.containsKey('patientNote') || visit.patientNote != null) {
+              if (!(payload.containsKey('patientNote') ? fields.patientNote : visit.patientNote)) fail('Add a patient note before completing the visit.')
+            } else if (!(fields.get('complaints',visit.complaints)) || !(fields.get('diagnosis',visit.diagnosis))) {
+              fail('Add the complaints and diagnosis before completing the visit.')
+            }
             fields.status='Completed'; fields.completedAt=now
             if(visit.appointmentId){def appt=get('Appointment','appointmentId',visit.appointmentId);appt.status='Completed';appt.update()}
           }
@@ -1161,6 +1229,7 @@
       audit(target)
       create('RequestKey',[requestKey:requestKey,userId:ec.user.userId,action:action,targetId:target,payloadHash:digest])
       result=[ok:true,id:target]
+      if (queueOutcome) result.queueOutcome=queueOutcome
     ]]></script></actions>
   </service>
 </services>

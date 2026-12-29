@@ -2151,6 +2151,52 @@ body:not(.auth-page) :is(.app-shell, .drawer) :is(strong, b) {
 }
 
 /* Reception queue: use the existing clinic type and spacing. */
+.queue-waiting-table :is(th, td) {
+  padding-inline: 14px;
+}
+.queue-waiting-table td {
+  padding-block: 12px;
+  vertical-align: middle;
+}
+.queue-waiting-patient .patient-cell {
+  align-items: flex-start;
+}
+.queue-waiting-table .patient-cell strong,
+.queue-waiting-reason {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.queue-waiting-reason .btn {
+  display: flex;
+  padding-inline: 0;
+}
+.queue-row-detail {
+  display: block;
+  margin-top: 4px;
+}
+.queue-patient-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  margin-top: 10px;
+}
+.queue-patient-controls .queue-undo {
+  padding-inline: 6px;
+}
+.queue-patient-controls .queue-already-front:disabled {
+  cursor: default;
+}
+.queue-outcome-cell {
+  text-align: center;
+}
+.queue-outcomes {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+  width: max-content;
+  margin-inline: auto;
+}
 .queue-current-patient {
   display: flex;
   align-items: center;
@@ -2166,6 +2212,16 @@ body:not(.auth-page) :is(.app-shell, .drawer) :is(strong, b) {
   color: var(--accent, #2f6f94);
   font-variant-numeric: tabular-nums;
 }
+.queue-card-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-inline-end: 6px;
+  border-radius: 50%;
+  background: var(--green);
+  vertical-align: middle;
+}
+.clinical-note-fields textarea { min-height: 120px; }
 [data-queue-wait] {
   white-space: nowrap;
   font-variant-numeric: tabular-nums;

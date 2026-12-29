@@ -5,9 +5,11 @@
     <field name="mrn" type="text-short"/>
     <field name="name" type="text-medium"/>
     <field name="birthDate" type="date"/>
+    <field name="ageYears" type="number-integer"/>
     <field name="sex" type="text-short"/>
     <field name="phone" type="text-short"/>
     <field name="address" type="text-long"/>
+    <field name="hasHospitalCard" type="text-indicator" default="'N'"/>
     <field name="healthHistoryJson" type="text-long"/>
     <field name="createdAt" type="date-time"/>
     <relationship type="one" related="idea.hms.Clinic"/>
