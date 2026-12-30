@@ -857,7 +857,9 @@ function queueSearchMatches(entry) {
   if (!query) return true;
   const person = patient(entry.patientId);
   const fields = [person?.name, person?.mrn, person?.phone, String(entry.tokenNumber), queueNumber(entry)];
-  return fields.some(value => String(value ?? "").toLowerCase().includes(query));
+  const phoneQuery = /^[+\d()\s.-]+$/.test(query) ? query.replace(/\D/g, "") : "";
+  return fields.some(value => String(value ?? "").toLowerCase().includes(query))
+    || (Boolean(phoneQuery) && String(person?.phone ?? "").replace(/\D/g, "").includes(phoneQuery));
 }
 function queueToken(entry) {
   const card = patient(entry.patientId)?.hasHospitalCard === "Y";

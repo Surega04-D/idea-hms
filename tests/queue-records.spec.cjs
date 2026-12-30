@@ -194,7 +194,7 @@ test('a late patient returns with the same token and cancelled tokens stay in re
  })).id;
  const late = await addToken('QA late arrival', '0000000301');
  const current = await addToken('QA already called', '0000000302');
- const waiting = await addToken('QA already waiting', '0000000303');
+ const waiting = await addToken('QA already waiting', '00000 00303');
  const date = (await state()).queueDate;
  expect(ok(await clinic.api.action('queue.callNext', { queueDate: date })).id).toBe(late);
  const original = await entry(late);
@@ -207,7 +207,10 @@ test('a late patient returns with the same token and cancelled tokens stay in re
  await search.fill('0000000303');
  await expect(waitingRows).toHaveCount(1);
  await expect(waitingRows.first()).toContainText('QA already waiting');
- await search.fill('no matching patient');
+ await search.fill('(00000) 00303');
+ await expect(waitingRows).toHaveCount(1);
+ await expect(waitingRows.first()).toContainText('QA already waiting');
+ await search.fill('no matching patient 0303');
  await expect(page.locator('#queue-waiting')).toContainText('No patients match this queue view.');
  await expect(nowCalling).toContainText('QA late arrival');
  await search.clear();
@@ -296,7 +299,15 @@ test('appointment check-in copies the reason, preserves its snapshot and support
  await open(page,'queue');await page.getByRole('button',{name:'Add patient',exact:true}).click();await page.getByLabel('Patient',{exact:true}).selectOption(p);await expect(page.getByLabel('Reason for visit · optional',{exact:true})).toHaveValue('QA booked review');
  await page.getByLabel('Reason for visit · optional',{exact:true}).fill('QA patient updated concern');await page.getByRole('button',{name:'Give token',exact:true}).click();await expect(page.getByRole('dialog')).toHaveCount(0);
  let e=(await state()).queue.find(e=>e.appointmentId===appt);expect(e.reason).toBe('QA patient updated concern');expect(e.arrivalType).toBe('Appointment');
- ok(await clinic.api.action('queue.cancel',{queueEntryId:e.queueEntryId}));
+ ok(await clinic.api.action('queue.skip',{queueEntryId:e.queueEntryId}));
+ ok(await clinic.api.action('queue.return',{queueEntryId:e.queueEntryId}));
+ expect(await entry(e.queueEntryId)).toMatchObject({appointmentId:appt,status:'Waiting',tokenNumber:e.tokenNumber,reason:e.reason});
+ expect((await state()).appointments.find(a=>a.appointmentId===appt).status).toBe('Checked in');
+ ok(await clinic.api.action('queue.skip',{queueEntryId:e.queueEntryId}));
+ denied(await clinic.api.action('queue.cancel',{queueEntryId:e.queueEntryId,expectedStatus:'Waiting'}));
+ expect((await entry(e.queueEntryId)).status).toBe('Skipped');
+ ok(await clinic.api.action('queue.cancel',{queueEntryId:e.queueEntryId,expectedStatus:'Skipped'}));
+ expect((await state()).appointments.find(a=>a.appointmentId===appt).status).toBe('Checked in');
  ok(await clinic.api.action('queue.join',{patientId:p,arrivalType:'Appointment',appointmentId:appt}));e=(await state()).queue.find(e=>e.appointmentId===appt&&e.status==='Waiting');expect(e.reason).toBe('QA booked review');
  sql(`UPDATE appointment SET reason='QA booking changed later' WHERE organization_party_id=${q(clinic.org)} AND appointment_id=${q(appt)}`);expect((await entry(e.queueEntryId)).reason).toBe('QA booked review');
  const autoPatient=await patient('QA automatic reason check-in'),auto=crypto.randomUUID();
@@ -311,6 +322,12 @@ test('queue reasons and completion notes validate atomically and enforce clinic 
  const id=ok(await clinic.api.action('queue.join',{patientId:p,reason:'  QA validated reason  '})).id;expect((await entry(id)).reason).toBe('QA validated reason');
  const foreign=await tenant('b');denied(await foreign.api.action('queue.reason',{queueEntryId:id,reason:'QA foreign'}));expect((await foreign.api.state()).queueRecords.some(e=>e.queueEntryId===id)).toBe(false);
  const username=prefix+'-reader';ok(await clinic.api.action('staff.create',{username,password,displayName:'QA queue reader',role:'RECEPTION',permissions:['appointments.view']}));const reader=await client(username);denied(await reader.action('queue.reason',{queueEntryId:id,reason:'QA forbidden'}));expect((await reader.state()).queue.find(e=>e.queueEntryId===id).reason).toBe('QA validated reason');
+ ok(await clinic.api.action('queue.skip',{queueEntryId:id}));
+ for(const actor of [foreign.api,reader])for(const action of ['queue.return','queue.cancel'])denied(await actor.action(action,{queueEntryId:id,expectedStatus:'Skipped'}));
+ expect((await entry(id)).status).toBe('Skipped');
+ const returnKey=crypto.randomUUID();ok(await clinic.api.action('queue.return',{queueEntryId:id},returnKey));
+ expect((await clinic.api.action('queue.return',{queueEntryId:id},returnKey)).replayed).toBe(true);
+ expect((await state()).queue.filter(e=>e.patientId===p&&e.status==='Waiting')).toHaveLength(1);
  ok(await clinic.api.action('queue.callNext',{queueDate:(await state()).queueDate}));for(const completionNote of ['x'.repeat(1001),{}])denied(await clinic.api.action('queue.finish',{queueEntryId:id,completionNote}));expect((await entry(id)).status).toBe('Called');expect((await entry(id)).finishedAt??null).toBeNull();ok(await clinic.api.action('queue.finish',{queueEntryId:id}));expect((await entry(id)).completionNote||'').toBe('');
 });
 
