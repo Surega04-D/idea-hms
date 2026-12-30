@@ -191,6 +191,24 @@ test('billing enters treatment notes and prescription once and saves them to pat
  await page.emulateMedia({media:'screen'});
  await prescriptionDialog.getByRole('button',{name:'Back to bill',exact:true}).click();
  await expect(page.getByRole('dialog').getByRole('button',{name:'Print bill',exact:true})).toBeVisible();
+ const originalClinicName=(await state()).clinic.name;
+ try {
+  ok(await clinic.api.action('clinic.save',{name:'QALongClinicName'.repeat(10)}));
+  await page.goto(baseURL+'/#/billing/invoices/'+bill.invoiceId);await page.reload();
+  await page.getByRole('button',{name:'Print prescription',exact:true}).click();
+  const longNameSheet=page.getByRole('dialog',{name:'Prescription',exact:true}).locator('.prescription-sheet');
+  await page.setViewportSize({width:390,height:844});
+  expect(await longNameSheet.evaluate(element=>element.scrollWidth<=element.clientWidth)).toBe(true);
+  await page.setViewportSize({width:1280,height:900});
+  await page.emulateMedia({media:'print'});
+  expect(await longNameSheet.evaluate(element=>element.scrollWidth<=element.clientWidth)).toBe(true);
+  const longNamePdf=await page.pdf({format:'A4',printBackground:true});
+  expect((longNamePdf.toString('latin1').match(/\/Type\s*\/Page\b/g)||[]).length).toBe(1);
+ } finally {
+  await page.emulateMedia({media:'screen'});await page.setViewportSize({width:1280,height:900});
+  ok(await clinic.api.action('clinic.save',{name:originalClinicName}));
+  await page.reload();
+ }
  await page.goto(baseURL+'/#/patients/'+p+'/profile');const history=page.locator('.patient-care-history');await expect(history).toContainText('QA Root canal saved');await expect(history).toContainText('36');await expect(history).toContainText('QA access and dressing performed');await expect(history).toContainText('QA Paracetamol');await expect(history.locator('.billing-care-record')).toHaveCount(1);expect((await state()).visits.filter(v=>v.patientId===p)).toEqual([]);await history.locator('.billing-care-record').getByRole('button',{name:'Add amendment',exact:true}).click();await page.getByLabel('Amendment',{exact:true}).fill('QA appended care correction');await page.getByRole('button',{name:'Save amendment',exact:true}).click();await expect(history).toContainText('QA appended care correction');await page.screenshot({path:'.local/billing-care-patient.png',fullPage:true,animations:'disabled'});
 });
 

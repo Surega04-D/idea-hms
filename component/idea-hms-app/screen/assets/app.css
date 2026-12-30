@@ -2281,7 +2281,8 @@ body:not(.auth-page) :is(.app-shell, .drawer) :is(strong, b) {
   padding-bottom: 17px;
   border-bottom: 2px solid var(--brand-strong);
 }
-.prescription-clinic { display: flex; align-items: flex-start; gap: 12px; min-width: 0; }
+.prescription-clinic { display: flex; align-items: flex-start; gap: 12px; min-width: 0; overflow-wrap: anywhere; }
+.prescription-clinic > div { min-width: 0; }
 .prescription-clinic img { max-width: 76px; max-height: 50px; object-fit: contain; }
 .prescription-clinic-name { font-size: 17px; font-weight: 600; }
 .prescription-contact { margin-top: 3px; color: var(--muted); font-size: 12px; }
