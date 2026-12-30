@@ -304,7 +304,8 @@ test('unpriced saved medicine templates do not move stock and stale or archived 
  await page.getByLabel('Prescription template',{exact:true}).selectOption(id);await page.getByRole('button',{name:'Add to prescription',exact:true}).click();await expect(page.getByLabel('Prescription medicine',{exact:true})).toHaveValue('QA template stock medicine');
  await expect(page.getByLabel('Supply here',{exact:true})).not.toBeChecked();
  expect(Number((await state()).medicines.find(m=>m.serviceId===medId).onHand)).toBe(10);
- await page.getByRole('button',{name:'Save bill',exact:true}).click();await expect(page.locator('.bill-preview')).toContainText('QA template stock medicine');
+ await page.getByRole('button',{name:'Save bill',exact:true}).click();await expect(page.locator('.invoice-linked-prescription .prescription-print')).toContainText('QA template stock medicine');
+ await expect(page.locator('.bill-preview')).not.toContainText('QA template stock medicine');
  const end=await state();expect(Number(end.medicines.find(m=>m.serviceId===medId).onHand)).toBe(10);expect(end.medicines.find(m=>m.serviceId===medId).unitPrice??null).toBeNull();
  await bill(page,p);await page.getByLabel('Prescription template',{exact:true}).selectOption(id);
  ok(await clinic.api.action('medicine.status',{serviceId:medId,active:'N'}));
