@@ -192,6 +192,11 @@ h3 {
   border-color: #f3d5d9;
   color: #b44754;
 }
+.pill.slate {
+  background: #eef2f7;
+  border-color: #d3dce8;
+  color: #44546d;
+}
 .dot {
   width: 6px;
   height: 6px;
@@ -2193,15 +2198,30 @@ body:not(.auth-page) :is(.app-shell, .drawer) :is(strong, b) {
 .queue-patient-controls .queue-already-front:disabled {
   cursor: default;
 }
+.queue-filters {
+  align-items: flex-end;
+  flex-wrap: wrap;
+}
+.queue-filters label:has(#queue-search) {
+  flex: 1 1 230px;
+  max-width: 360px;
+}
 .queue-outcome-cell {
-  text-align: center;
+  text-align: end;
 }
 .queue-outcomes {
   display: grid;
   grid-template-columns: repeat(2, 1fr);
   gap: 8px;
   width: max-content;
-  margin-inline: auto;
+  margin-inline-start: auto;
+}
+.queue-outcomes .btn {
+  min-height: 34px;
+  white-space: nowrap;
+}
+.queue-outcomes:has([data-action="queue-skip"]) [data-action="queue-cancel"] {
+  grid-column: 2;
 }
 .queue-current-patient {
   display: flex;
@@ -2209,8 +2229,10 @@ body:not(.auth-page) :is(.app-shell, .drawer) :is(strong, b) {
   flex-wrap: wrap;
   gap: 20px;
 }
-.queue-current-patient > .row {
-  margin-left: auto;
+@media (max-width: 640px) {
+  .queue-current-patient > .queue-outcomes {
+    margin-inline-start: 0;
+  }
 }
 .queue-token {
   font-size: 2rem;

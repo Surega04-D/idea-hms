@@ -176,6 +176,7 @@
         'prescription.template.save':'clinical.manage','prescription.template.archive':'clinical.manage',
         'patient.save':'patients.manage',
         'appointment.book':'appointments.manage','appointment.reschedule':'appointments.manage','appointment.status':'appointments.manage','queue.reason':'appointments.manage','queue.join':'appointments.manage','queue.register':'appointments.manage','queue.callNext':'appointments.manage','queue.moveToFront':'appointments.manage','queue.clearPriority':'appointments.manage','queue.setUrgency':'appointments.manage','queue.finish':'appointments.manage','queue.skip':'appointments.manage','queue.cancel':'appointments.manage',
+        'queue.return':'appointments.manage',
         'attachment.save':'clinical.manage','attachment.archive':'clinical.manage','visit.billDismiss':'billing.manage','visit.start':'clinical.manage','visit.save':'clinical.manage','visit.amend':'clinical.manage','bill.care.amend':'clinical.manage',
         'service.save':'treatments.manage','service.status':'treatments.manage','medicine.save':'medicines.manage','medicine.status':'medicines.manage','medicine.stock.add':'medicines.manage',
         'charge.create':'billing.manage','charge.cancel':'billing.manage',
@@ -653,7 +654,7 @@
         case 'queue.callNext': {
           if (payload.queueDate != today.toString()) fail('The queue date changed. Refresh before calling the next patient.')
           def entries=todayQueue()
-          if (entries.any { it.status == 'Called' }) fail('Finish or skip the current token before calling another patient.')
+          if (entries.any { it.status == 'Called' }) fail('Finish, skip or cancel the current token before calling another patient.')
           def next=entries.findAll { it.status == 'Waiting' }.sort { a,b ->
             ((b.priorityOrder ?: 0) <=> (a.priorityOrder ?: 0)) ?: (a.arrivedAt <=> b.arrivedAt) ?: (a.tokenNumber <=> b.tokenNumber)
           }.find()
@@ -666,12 +667,29 @@
         case 'queue.cancel': {
           def token=get('QueueEntry','queueEntryId',payload.queueEntryId)
           if (token.queueDate != today) fail('This token belongs to another day. Refresh today’s queue.')
-          def activeStatuses=action == 'queue.cancel' ? ['Waiting'] : ['Waiting','Called']
+          def activeStatuses=action == 'queue.cancel' ? ['Waiting','Called','Skipped'] : ['Waiting','Called']
           if (!(token.status in activeStatuses)) fail('The token changed. Refresh the queue before continuing.')
+          if (action == 'queue.cancel' && payload.expectedStatus != null && token.status != payload.expectedStatus) fail('The token changed. Refresh the queue before cancelling.')
           token.status=action == 'queue.finish' ? 'Completed' : action == 'queue.skip' ? 'Skipped' : 'Cancelled'
           if(action=='queue.finish')token.completionNote=queueReason(payload.completionNote,'completion note')
           token.finishedAt=now; token.update(); target=token.queueEntryId
           if (action != 'queue.cancel') queueOutcome=[status:token.status,finishedAt:token.finishedAt,completionNote:token.completionNote]
+          break
+        }
+        case 'queue.return': {
+          def token=get('QueueEntry','queueEntryId',payload.queueEntryId)
+          if (token.queueDate != today || token.status != 'Skipped') fail('Only patients marked Not appeared today can return to the queue.')
+          if (todayQueue().any { it.patientId == token.patientId && it.status in ['Waiting','Called'] }) fail('This patient already has an active token.')
+          if (token.appointmentId) {
+            def appointment=get('Appointment','appointmentId',token.appointmentId)
+            if (appointment.patientId != token.patientId || !(appointment.status in ['Checked in','In consultation'])) fail('The linked appointment is no longer active.')
+          }
+          token.status='Waiting'
+          token.arrivedAt=now
+          token.calledAt=null
+          token.finishedAt=null
+          token.priorityOrder=null
+          token.update(); target=token.queueEntryId
           break
         }
         case 'appointment.book':

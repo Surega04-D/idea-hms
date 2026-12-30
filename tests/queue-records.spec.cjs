@@ -161,7 +161,9 @@ test('waiting patients can be marked done or not appeared without interrupting t
  await expectPage(draft).toHaveValue('QA note for current patient only');
 
  await waitingRow(absent).getByRole('button', { name: 'Not appeared', exact: true }).click();
- await expectPage(waitingRow(absent)).toHaveCount(0);
+ await expectPage(waitingRow(absent).locator('.pill')).toHaveText('Not appeared');
+ await expectPage(waitingRow(absent).getByRole('button', { name: 'Return to queue', exact: true })).toBeVisible();
+ await expectPage(waitingRow(absent).getByRole('button', { name: 'Done', exact: true })).toHaveCount(0);
  await expectPage(page.locator('#queue-current')).toContainText('QA current patient for waiting actions');
  await expectPage(page.locator('#queue-completed')).not.toContainText('QA did not appear while waiting');
  const finished = await entry(done);
@@ -175,16 +177,83 @@ test('waiting patients can be marked done or not appeared without interrupting t
  expect(finished.completionNote || '').toBe('');
  expect((await state()).visits).toHaveLength(initial.visits.length);
 
- await page.getByRole('link', { name: 'Not appeared', exact: true }).click();
- const notAppeared = page.locator('#queue-not-appeared');
- await expectPage(notAppeared).toContainText('QA did not appear while waiting');
+ await expectPage(page.getByRole('navigation', { name: 'Queue sections' }).getByRole('link')).toHaveText(['Queue', 'Records']);
+ await expectPage(page.locator('#queue-not-appeared')).toHaveCount(0);
  await page.reload();
- await expectPage(notAppeared).toContainText('QA did not appear while waiting');
- await expectPage(notAppeared).not.toContainText('QA completed directly from waiting');
+ await expectPage(waitingRow(absent).locator('.pill')).toHaveText('Not appeared');
  await page.getByRole('link', { name: 'All queue records', exact: true }).click();
+ await expectPage(page.getByRole('heading', { name: 'Queue records', exact: true })).toBeVisible();
  await page.getByLabel('Queue status', { exact: true }).selectOption({ label: 'Not appeared' });
  await expectPage(page.locator(`[data-record-id="${absent}"]`)).toContainText('Not appeared');
  await expectPage(page.locator(`[data-record-id="${done}"]`)).toHaveCount(0);
+});
+
+test('a late patient returns with the same token and cancelled tokens stay in records', async ({ page }) => {
+ const addToken = async (name, phone) => ok(await clinic.api.action('queue.join', {
+   patientId: await patient(name, phone), reason: 'QA late arrival follow-up',
+ })).id;
+ const late = await addToken('QA late arrival', '0000000301');
+ const current = await addToken('QA already called', '0000000302');
+ const waiting = await addToken('QA already waiting', '0000000303');
+ const date = (await state()).queueDate;
+ expect(ok(await clinic.api.action('queue.callNext', { queueDate: date })).id).toBe(late);
+ const original = await entry(late);
+ await open(page, 'queue');
+ const nowCalling = page.locator('#queue-current');
+ const absentRow = page.locator(`#queue-waiting [data-queue-id="${late}"][data-queue-status="Skipped"]`);
+ const waitingRows = page.locator('#queue-waiting [data-queue-status="Waiting"]');
+ const search = page.getByRole('searchbox', { name: 'Search queue' });
+ const status = page.getByLabel('Queue status', { exact: true });
+ await search.fill('0000000303');
+ await expect(waitingRows).toHaveCount(1);
+ await expect(waitingRows.first()).toContainText('QA already waiting');
+ await search.fill('no matching patient');
+ await expect(page.locator('#queue-waiting')).toContainText('No patients match this queue view.');
+ await expect(nowCalling).toContainText('QA late arrival');
+ await search.clear();
+ await nowCalling.getByRole('button', { name: 'Not appeared', exact: true }).click();
+ await expect(absentRow).toContainText('QA late arrival');
+ await nowCalling.getByRole('button', { name: 'Call next', exact: true }).click();
+ await expect(nowCalling).toContainText('QA already called');
+ await status.selectOption({ label: 'Not appeared' });
+ await expect(waitingRows).toHaveCount(0);
+ await search.fill(String(original.tokenNumber).padStart(3, '0'));
+ await expect(absentRow).toBeVisible();
+ await absentRow.getByRole('button', { name: 'Return to queue', exact: true }).click();
+ await expect(absentRow).toHaveCount(0);
+ await status.selectOption('All');
+ await search.clear();
+ await expect(waitingRows).toHaveCount(2);
+ expect(await waitingRows.evaluateAll(rows => rows.map(row => row.dataset.queueId))).toEqual([waiting, late]);
+ await expect(nowCalling).toContainText('QA already called');
+ const returned = await entry(late);
+ expect(returned).toMatchObject({ status: 'Waiting', tokenNumber: original.tokenNumber, reason: original.reason });
+ expect(returned.calledAt ?? null).toBeNull();
+ expect(returned.finishedAt ?? null).toBeNull();
+ expect(new Date(returned.arrivedAt).getTime()).toBeGreaterThan(new Date(original.arrivedAt).getTime());
+ denied(await clinic.api.action('queue.return', { queueEntryId: late }));
+
+ const cancel = async scope => {
+   await scope.getByRole('button', { name: 'Cancel', exact: true }).click();
+   await page.getByRole('dialog').getByRole('button', { name: 'Cancel token', exact: true }).click();
+   await expect(page.getByRole('dialog')).toHaveCount(0);
+ };
+ await cancel(page.locator(`#queue-waiting [data-queue-id="${late}"]`));
+ await cancel(nowCalling);
+ await expect(nowCalling.getByRole('button', { name: 'Call next' })).toBeEnabled();
+ expect((await entry(waiting)).status).toBe('Waiting');
+ await page.getByRole('link', { name: 'Records', exact: true }).click();
+ await expect(page.getByRole('heading', { name: 'Queue records', exact: true })).toBeVisible();
+ await page.getByLabel('Queue status', { exact: true }).selectOption('Cancelled');
+ await search.fill('late arrival');
+ await expect(page.locator('[data-record-id]')).toHaveCount(1);
+ await expect(page.locator('[data-record-id]')).toContainText('QA late arrival');
+ await search.clear();
+ for (const id of [late, current]) {
+   await expect(page.locator(`[data-record-id="${id}"]`)).toContainText('Cancelled');
+   expect((await entry(id)).finishedAt).toBeTruthy();
+ }
+ denied(await clinic.api.action('queue.return', { queueEntryId: late }));
 });
 
 test('reception records a patient reason once, completes the token with a note and sees all recorded times',async({page})=>{
