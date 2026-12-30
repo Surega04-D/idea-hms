@@ -122,7 +122,7 @@ const roleLabel = (role) =>
     DOCTOR: "Doctor",
   })[role] || role;
 const pill = (text) =>
-  `<span class="pill ${["Completed", "Paid", "Checked in", "Active"].includes(text) ? "green" : ["Booked", "Issued", "In consultation"].includes(text) ? "blue" : ["Part-paid", "Unpaid", "In progress", "Draft", "Urgent"].includes(text) ? "amber" : ["Cancelled", "No show", "Suspended"].includes(text) ? "red" : ""}"><span class="dot"></span>${esc(text)}</span>`;
+  `<span class="pill ${["Completed", "Paid", "Checked in", "Active"].includes(text) ? "green" : ["Booked", "Issued", "In consultation"].includes(text) ? "blue" : ["Part-paid", "Unpaid", "In progress", "Draft", "Urgent"].includes(text) ? "amber" : ["Cancelled", "No show", "Suspended"].includes(text) ? "red" : text === "Not appeared" ? "slate" : ""}"><span class="dot"></span>${esc(text)}</span>`;
 const button = (label, action, id = "", variant = "", ico = "") =>
   `<button type="button" class="btn ${variant}" data-action="${esc(action)}" data-id="${esc(id)}">${ico ? icon(ico) : ""}${esc(label)}</button>`;
 const heading = (title, subtitle, actions = "") =>
@@ -333,6 +333,8 @@ let queueSaving = false;
 let queueOutcomeVersion = 0;
 let queueRecordsDate = "";
 let queueRecordsStatus = "All";
+let queueSearch = "";
+let queueStatus = "All";
 let queueCompletionDraft = {};
 let busy = 0;
 let toastTimer;
@@ -847,6 +849,18 @@ function exportTenants() {
 }
 
 const queueNumber = (entry) => String(entry.tokenNumber).padStart(3, "0");
+const queueSearchField = () => field("Search queue", "queueSearch", queueSearch, "search",
+  'id="queue-search" placeholder="Name, patient ID, phone or token"');
+const queueStatuses = ["All", "Waiting", ["Skipped", "Not appeared"], "Completed"];
+function queueSearchMatches(entry) {
+  const query = queueSearch.trim().toLowerCase();
+  if (!query) return true;
+  const person = patient(entry.patientId);
+  const fields = [person?.name, person?.mrn, person?.phone, String(entry.tokenNumber), queueNumber(entry)];
+  const phoneQuery = /^[+\d()\s.-]+$/.test(query) ? query.replace(/\D/g, "") : "";
+  return fields.some(value => String(value ?? "").toLowerCase().includes(query))
+    || (Boolean(phoneQuery) && String(person?.phone ?? "").replace(/\D/g, "").includes(phoneQuery));
+}
 function queueToken(entry) {
   const card = patient(entry.patientId)?.hasHospitalCard === "Y";
   return `${card ? '<span class="queue-card-dot" role="img" aria-label="Has hospital card" title="Has hospital card"></span>' : ""}${queueNumber(entry)}`;
@@ -888,29 +902,31 @@ function queueTime(entry,kind) {
 function queueRecordPatient(entry,showDetails=false) {
   return `${patientName(patient(entry.patientId))}<p class="small queue-record-reason"><strong>Reason:</strong> ${esc(entry.reason||'Not recorded')}</p>${entry.completionNote?`<p class="small queue-record-reason"><strong>Completed:</strong> ${esc(entry.completionNote)}</p>`:''}${showDetails?queueRecordDetails(entry):''}`;
 }
-function queueOutcomePanel(entries, status) {
-  const absent = status === "Skipped";
-  const matching = entries.filter(entry => entry.status === status)
+function queueCompletedPanel(entries) {
+  const completed = entries.filter(entry => entry.status === "Completed")
     .sort((a, b) => Number(toDate(b.finishedAt)) - Number(toDate(a.finishedAt)));
-  if (!matching.length && !absent) return "";
+  if (!completed.length) return "";
 
-  return `<section class="card mt" id="${absent ? "queue-not-appeared" : "queue-completed"}">
+  return `<section class="card mt" id="queue-completed">
     <div class="card-head">
-      <h2>${absent ? "Today" : "Completed today"} (${matching.length})</h2>
+      <h2>Completed today (${completed.length})</h2>
       <a class="text-btn" href="#/queue/records">All queue records</a>
     </div>
-    ${matching.length ? `<div class="table-wrap"><table>
-      <thead><tr><th>Token</th><th>Patient / reason</th><th>${absent ? "Marked at" : "Finished"}</th><th>Time in queue</th></tr></thead>
-      <tbody>${matching.map(entry => `<tr>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Token</th><th>Patient / reason</th><th>Finished</th><th>Time in queue</th></tr></thead>
+      <tbody>${completed.map(entry => `<tr>
         <td class="mono">${queueToken(entry)}</td><td>${queueRecordPatient(entry)}</td>
         <td>${esc(time(entry.finishedAt))}</td><td>${queueTime(entry, "total")}</td>
       </tr>`).join("")}</tbody>
-    </table></div>` : '<div class="card-body muted">No patients marked as not appeared today.</div>'}
+    </table></div>
   </section>`;
 }
-function queueOutcomeButtons(entry, secondaryStyle = "small ghost") {
-  return `${button("Done", "queue-done", entry.queueEntryId, "small primary", "check")}
-    ${button("Not appeared", "queue-skip", entry.queueEntryId, secondaryStyle)}`;
+function queueOutcomeButtons(entry) {
+  const id = entry.queueEntryId;
+  const actions = entry.status === "Skipped"
+    ? button("Return to queue", "queue-return", id, "small primary")
+    : `${button("Done", "queue-done", id, "small primary", "check")}${button("Not appeared", "queue-skip", id, "small")}`;
+  return `<div class="queue-outcomes">${actions}${button("Cancel", "queue-cancel", id, "small danger")}</div>`;
 }
 async function saveQueueOutcome(action, payload) {
   const out = await api("action", { action, payload, requestKey: crypto.randomUUID() });
@@ -948,48 +964,66 @@ function queuePatientControls(entry, atFront) {
   const undo = moved ? `<button type="button" class="btn small ghost queue-undo" data-action="queue-priority-undo" data-id="${esc(id)}" aria-label="Undo priority" title="Undo priority">${icon("undo", 15)}</button>` : "";
   return `<div class="queue-patient-controls">${move}${urgency}${undo}</div>`;
 }
+const todayQueueEntries = () => [...(state.queue || [])].sort((a, b) => Number(a.tokenNumber) - Number(b.tokenNumber));
+const queueWaiting = entries => entries.filter(entry => entry.status === "Waiting").sort((a, b) =>
+  (Number(b.priorityOrder || 0) - Number(a.priorityOrder || 0)) ||
+  (Number(toDate(a.arrivedAt)) - Number(toDate(b.arrivedAt))) ||
+  (Number(a.tokenNumber) - Number(b.tokenNumber))
+);
+function updateQueueResults() {
+  const results = $("#queue-results");
+  if (!results) return;
+  const section = route()[1];
+  if (section === "records") { results.innerHTML = queueRecordResults(); return; }
+  const entries = todayQueueEntries();
+  results.innerHTML = queueWorklists(entries, queueWaiting(entries), canManage("appointments"));
+}
 function queuePage() {
   const section = route()[1];
   if (section === "records") return queueRecordsPage();
-  const entries = [...(state.queue || [])].sort((a,b) => Number(a.tokenNumber)-Number(b.tokenNumber));
-  if (section === "not-appeared") {
-    layout(`${heading("Not appeared", day(state.queueDate + "T12:00:00+05:30"))}${queueTabs()}${queueOutcomePanel(entries, "Skipped")}`, "queue");
-    return;
-  }
-  const waiting = entries.filter((entry) => entry.status === "Waiting").sort((a,b) =>
-    (Number(b.priorityOrder || 0) - Number(a.priorityOrder || 0)) ||
-    (Number(toDate(a.arrivedAt)) - Number(toDate(b.arrivedAt))) ||
-    (Number(a.tokenNumber) - Number(b.tokenNumber))
-  );
+  if (section) return go("queue");
+  const entries = todayQueueEntries();
+  const waiting = queueWaiting(entries);
   const current = entries.find((entry) => entry.status === "Called");
   const manage = canManage("appointments");
   if(queueCompletionDraft.entryId!==current?.queueEntryId||queueCompletionDraft.userId!==state.user.userId)queueCompletionDraft={entryId:current?.queueEntryId,userId:state.user.userId,note:""};
   const wait = (entry) => queueTime(entry,'wait');
   layout(`${heading("Queue", `${day(state.queueDate + "T12:00:00+05:30")}`, manage ? button("Add patient", "queue-add", "", "primary", "plus") : "")}${queueTabs()}
-    <section class="card queue-current" id="queue-current" aria-live="polite"><div class="card-head"><h2>Now calling</h2>${!current && manage ? `<button type="button" class="btn primary" data-action="queue-next" ${waiting.length ? "" : "disabled"}>Call next</button>` : ""}</div><div class="card-body">${current ? `<div class="queue-current-patient"><strong class="queue-token">${queueToken(current)}</strong><div><div class="row"><h2>${esc(patient(current.patientId).name)}</h2>${pill(current.isUrgent === "Y" ? "Urgent" : "Normal")}</div><p class="muted">${esc(patient(current.patientId).phone)} · Arrived ${esc(time(current.arrivedAt))}</p><p class="muted small">Called ${esc(time(current.calledAt))} · Waited ${wait(current)}</p><p class="small"><strong>Reason for visit:</strong></p>${queueReasonView(current,manage)}<p class="muted small">After call: ${queueTime(current,'after')}</p>${manage?field('Completion note · optional','queueCompletionNote',queueCompletionDraft.note,'text','id="queue-completion-note" maxlength="1000" placeholder="After the visit, e.g. consultation completed"'):''}</div>${manage ? `<div class="row">${queueOutcomeButtons(current)}</div>` : ""}</div>` : '<p class="muted">No patient is being called.</p>'}</div></section>
-    <section class="card mt" id="queue-waiting">
-      <div class="card-head"><h2>Waiting (${waiting.length})</h2></div>
-      ${waiting.length ? `<div class="table-wrap"><table class="queue-waiting-table">
-        <thead><tr><th>Token</th><th>Patient</th><th>Reason for visit</th><th>Wait time</th><th>Urgency</th>${manage ? '<th class="queue-outcome-cell">Actions</th>' : ""}</tr></thead>
-        <tbody>${waiting.map((entry, index) => {
+    <section class="card queue-current" id="queue-current" aria-live="polite"><div class="card-head"><h2>Now calling</h2>${!current && manage ? `<button type="button" class="btn primary" data-action="queue-next" ${waiting.length ? "" : "disabled"}>Call next</button>` : ""}</div><div class="card-body">${current ? `<div class="queue-current-patient"><strong class="queue-token">${queueToken(current)}</strong><div><div class="row"><h2>${esc(patient(current.patientId).name)}</h2>${pill(current.isUrgent === "Y" ? "Urgent" : "Normal")}</div><p class="muted">${esc(patient(current.patientId).phone)} · Arrived ${esc(time(current.arrivedAt))}</p><p class="muted small">Called ${esc(time(current.calledAt))} · Waited ${wait(current)}</p><p class="small"><strong>Reason for visit:</strong></p>${queueReasonView(current,manage)}<p class="muted small">After call: ${queueTime(current,'after')}</p>${manage?field('Completion note · optional','queueCompletionNote',queueCompletionDraft.note,'text','id="queue-completion-note" maxlength="1000" placeholder="After the visit, e.g. consultation completed"'):''}</div>${manage ? queueOutcomeButtons(current) : ""}</div>` : '<p class="muted">No patient is being called.</p>'}</div></section>
+    <div class="card toolbar queue-filters mt">${queueSearchField()}
+      ${select("Queue status", "queueStatus", queueStatuses, queueStatus, 'id="queue-status"')}
+    </div>
+    <div id="queue-results">${queueWorklists(entries, waiting, manage)}</div>`, "queue");
+}
+function queueWorklists(entries, waiting, manage) {
+  const show = status => queueStatus === "All" || queueStatus === status;
+  const skipped = entries.filter(entry => entry.status === "Skipped");
+  const patients = [...waiting, ...skipped].filter(entry => show(entry.status) && queueSearchMatches(entry));
+  return `${queueStatus !== "Completed" ? `<section class="card mt" id="queue-waiting">
+      <div class="card-head"><h2>Queue list (${patients.length})</h2></div>
+      ${patients.length ? `<div class="table-wrap"><table class="queue-waiting-table">
+        <thead><tr><th>Token</th><th>Patient</th><th>Reason for visit</th><th>Wait time</th><th>Status</th>${manage ? '<th class="queue-outcome-cell">Actions</th>' : ""}</tr></thead>
+        <tbody>${patients.map(entry => {
           const p = patient(entry.patientId);
-          const details = `<span class="muted small queue-row-detail">${esc(p?.phone)}</span>${manage ? queuePatientControls(entry, index === 0) : ""}`;
-          return `<tr data-queue-id="${esc(entry.queueEntryId)}">
+          const absent = entry.status === "Skipped";
+          const canEdit = manage && !absent;
+          const details = `<span class="muted small queue-row-detail">${esc(p?.phone)}</span>${canEdit ? queuePatientControls(entry, waiting[0] === entry) : ""}`;
+          return `<tr data-queue-id="${esc(entry.queueEntryId)}" data-queue-status="${esc(entry.status)}">
             <td class="strong mono">${queueToken(entry)}</td>
             <td class="queue-waiting-patient">${patientName(p, details)}</td>
-            <td class="queue-waiting-reason">${queueReasonView(entry, manage)}</td>
-            <td>${wait(entry)}<span class="muted small queue-row-detail">Arrived ${esc(time(entry.arrivedAt))}</span></td>
-            <td>${entry.isUrgent === "Y" ? pill("Urgent") : '<span class="muted">Normal</span>'}</td>
-            ${manage ? `<td class="queue-outcome-cell"><div class="queue-outcomes">${queueOutcomeButtons(entry, "small")}</div></td>` : ""}
+            <td class="queue-waiting-reason">${queueReasonView(entry, canEdit)}</td>
+            <td>${queueTime(entry, "wait")}<span class="muted small queue-row-detail">${absent ? `Marked ${esc(time(entry.finishedAt))}` : `Arrived ${esc(time(entry.arrivedAt))}`}</span></td>
+            <td>${absent ? pill("Not appeared") : entry.isUrgent === "Y" ? pill("Urgent") : '<span class="muted">Normal</span>'}</td>
+            ${manage ? `<td class="queue-outcome-cell">${queueOutcomeButtons(entry)}</td>` : ""}
           </tr>`;
         }).join("")}</tbody>
-      </table></div>` : '<div class="card-body muted">No patients waiting.</div>'}
-    </section>
-    ${queueOutcomePanel(entries, "Completed")}`, "queue");
+      </table></div>` : '<div class="card-body muted">No patients match this queue view.</div>'}
+    </section>` : ""}
+    ${show("Completed") ? queueCompletedPanel(entries.filter(queueSearchMatches)) || (queueStatus === "Completed" ? '<section class="card mt"><div class="card-body muted">No completed patients match these filters.</div></section>' : "") : ""}`;
 }
 function queueTabs() {
   const section = route()[1] || "";
-  return `<nav class="tabs" aria-label="Queue sections">${[["", "Queue"], ["not-appeared", "Not appeared"], ["records", "Records"]]
+  return `<nav class="tabs" aria-label="Queue sections">${[["", "Queue"], ["records", "Records"]]
     .map(([path, label]) => {
       const active = section === path;
       return `<a class="tab${active ? " active" : ""}"${active ? ' aria-current="page"' : ""} href="#/queue${path ? "/" + path : ""}">${label}</a>`;
@@ -998,11 +1032,30 @@ function queueTabs() {
 function queueRecordDetails(entry) {
   return `<details class="queue-record-details"><summary>Details</summary><dl><dt>Arrival type</dt><dd>${esc(entry.arrivalType||'Not recorded')}</dd><dt>Called at</dt><dd>${esc(time(entry.calledAt))}</dd><dt>Waiting time</dt><dd>${queueTime(entry,'wait')}</dd><dt>Time after call</dt><dd>${queueTime(entry,'after')}</dd></dl></details>`;
 }
+function queueRecordResults() {
+  const all = state.queueRecords || [];
+  const records = all.filter(entry => (queueRecordsStatus === "All" || entry.status === queueRecordsStatus) && queueSearchMatches(entry))
+    .sort((a, b) => Number(a.tokenNumber) - Number(b.tokenNumber));
+  if (!records.length) return `<div class="card-body muted">${all.length ? "No records match these filters." : "No arrivals recorded for this date."}</div>`;
+  return `<div class="table-wrap"><table class="queue-records-table">
+    <thead><tr><th>Token</th><th>Patient / reason</th><th>Status</th><th>Arrived</th><th>Finished</th><th>Total time</th></tr></thead>
+    <tbody>${records.map(entry => `<tr data-record-id="${esc(entry.queueEntryId)}">
+      <td>${queueToken(entry)}</td><td>${queueRecordPatient(entry, true)}</td>
+      <td>${pill(entry.status === "Skipped" ? "Not appeared" : entry.status)}</td>
+      <td>${esc(time(entry.arrivedAt))}</td><td>${esc(time(entry.finishedAt))}</td><td>${queueTime(entry, "total")}</td>
+    </tr>`).join("")}</tbody></table></div>`;
+}
 function queueRecordsPage() {
-  const all=[...(state.queueRecords||[])].sort((a,b)=>Number(a.tokenNumber)-Number(b.tokenNumber));
-  const records=all.filter(e=>queueRecordsStatus==='All'||e.status===queueRecordsStatus),summary=state.queueSummary||{};
-  const date=state.queueRecordDate||state.queueDate;
-  layout(`${heading("Queue records","See who came, why they came and when they finished.")}${queueTabs()}<div class="stats">${stat("Total visits",number(summary.total||0),"Arrivals recorded","patients")}${stat("Walk-ins",number(summary.walkIns||0),"Without an appointment","patients")}${stat("Appointment arrivals",number(summary.appointments||0),"Patients who checked in","calendar")}${stat("Completed",number(summary.completed||0),"Finished tokens","check")}</div><section class="card"><div class="toolbar">${field("Records date","queueRecordDate",date,"date",`id="queue-record-date" max="${state.queueDate}"`)}${select("Queue status","queueStatus",['All','Waiting','Called','Completed',['Skipped','Not appeared'],'Cancelled'],queueRecordsStatus,'id="queue-record-status"')}<span class="spacer"></span><span class="muted small">Waiting / called: ${number(summary.waiting||0)} · Not appeared: ${number(summary.skipped||0)} · Cancelled: ${number(summary.cancelled||0)}${summary.unrecorded?` · Arrival type not recorded: ${number(summary.unrecorded)}`:''}</span></div>${records.length?`<div class="table-wrap"><table class="queue-records-table"><thead><tr><th>Token</th><th>Patient / reason</th><th>Status</th><th>Arrived</th><th>Finished</th><th>Total time</th></tr></thead><tbody>${records.map(entry=>`<tr data-record-id="${esc(entry.queueEntryId)}"><td>${queueToken(entry)}</td><td>${queueRecordPatient(entry,true)}</td><td>${pill(entry.status==='Skipped'?'Not appeared':entry.status)}</td><td>${esc(time(entry.arrivedAt))}</td><td>${esc(time(entry.finishedAt))}</td><td>${queueTime(entry,'total')}</td></tr>`).join('')}</tbody></table></div>`:`<div class="card-body muted">${all.length?'No entries match this status.':'No arrivals recorded for this date.'}</div>`}<div class="table-footer">Open Details for calling and waiting times.</div></section>`,"queue");
+  const summary = state.queueSummary || {};
+  const date = state.queueRecordDate || state.queueDate;
+  layout(`${heading("Queue records", "See who came, why they came and when they finished.")}${queueTabs()}
+    <div class="stats">${stat("Total visits",number(summary.total||0),"Arrivals recorded","patients")}${stat("Walk-ins",number(summary.walkIns||0),"Without an appointment","patients")}${stat("Appointment arrivals",number(summary.appointments||0),"Patients who checked in","calendar")}${stat("Completed",number(summary.completed||0),"Finished tokens","check")}</div>
+    <section class="card"><div class="toolbar queue-filters">${queueSearchField()}
+      ${field("Records date", "queueRecordDate", date, "date", `id="queue-record-date" max="${state.queueDate}"`)}
+      ${select("Queue status", "queueStatus", [...queueStatuses, "Called", "Cancelled"], queueRecordsStatus, 'id="queue-record-status"')}
+      <span class="spacer"></span><span class="muted small">Waiting / called: ${number(summary.waiting||0)} · Not appeared: ${number(summary.skipped||0)} · Cancelled: ${number(summary.cancelled||0)}${summary.unrecorded?` · Arrival type not recorded: ${number(summary.unrecorded)}`:""}</span>
+    </div><div id="queue-results">${queueRecordResults()}</div>
+    <div class="table-footer">Open Details for calling and waiting times.</div></section>`, "queue");
 }
 function queueAddForm() {
   if (!canManage("appointments")) return;
@@ -1756,6 +1809,8 @@ function render() {
 }
 function renderLogin(error = "") {
   mobileNavOpen = false;
+  queueSearch = "";
+  queueStatus = "All";
   authViews.signIn(error);
 }
 function closeDrawer() {
@@ -3033,16 +3088,19 @@ document.addEventListener("click", async (event) => {
       case "queue-next":
       case "queue-done":
       case "queue-skip":
+      case "queue-return":
       case "queue-prioritize":
       case "queue-priority-undo":
       case "queue-mark-urgent":
       case "queue-mark-normal":
         if (queueSaving) break;
         queueSaving = true;
+        queueOutcomeVersion++;
         el.disabled = true;
         try {
           const operations = {
             "queue-next":"queue.callNext", "queue-done":"queue.finish", "queue-skip":"queue.skip",
+            "queue-return":"queue.return",
             "queue-prioritize":"queue.moveToFront", "queue-priority-undo":"queue.clearPriority",
             "queue-mark-urgent":"queue.setUrgency", "queue-mark-normal":"queue.setUrgency"
           };
@@ -3054,6 +3112,7 @@ document.addEventListener("click", async (event) => {
           const token = state.queue.find((entry) => entry.queueEntryId === out.id);
           const messages = {
             "queue-next":"called", "queue-done":"completed", "queue-skip":"marked as not appeared",
+            "queue-return":"returned to the waiting queue",
             "queue-prioritize":"moved to the front", "queue-priority-undo":"returned to arrival order",
             "queue-mark-urgent":"marked as urgent", "queue-mark-normal":"marked as normal"
           };
@@ -3063,9 +3122,14 @@ document.addEventListener("click", async (event) => {
           if (el.isConnected) el.disabled = false;
         }
         break;
-      case "queue-remove":
-        simpleAction("Remove from queue", "The token stays in today's history.", '<p>Remove this patient from the waiting queue?</p>', "Remove", "queue.cancel", {queueEntryId:id});
+      case "queue-cancel": {
+        const entry = state.queue.find(row => row.queueEntryId === id);
+        if (!entry || !canManage("appointments")) break;
+        simpleAction("Cancel queue token", `${patient(entry.patientId).name} · Token ${queueNumber(entry)}`,
+          "<p>The token will be marked Cancelled in Queue Records. Any linked appointment stays as it is.</p>",
+          "Cancel token", "queue.cancel", { queueEntryId: id, expectedStatus: entry.status });
         break;
+      }
       case "patient-existing":
         closeDrawer(); // The link itself opens the record.
         break;
@@ -3546,8 +3610,14 @@ window.addEventListener("hashchange", () => {
   window.scrollTo(0, 0);
 });
 document.addEventListener("input",event=>{if(event.target.id==="queue-completion-note")queueCompletionDraft.note=event.target.value;});
+document.addEventListener("input", (event) => {
+  if (event.target.id !== "queue-search") return;
+  queueSearch = event.target.value;
+  updateQueueResults();
+});
 document.addEventListener("change", async (event) => {
-  if(event.target.id==="queue-record-status"){queueRecordsStatus=event.target.value;render();return;}
+  if (event.target.id === "queue-status") { queueStatus = event.target.value; updateQueueResults(); return; }
+  if(event.target.id==="queue-record-status"){queueRecordsStatus=event.target.value;updateQueueResults();return;}
   if (event.target.id !== "queue-record-date" || !event.target.value) return;
   queueRecordsDate = event.target.value;
   event.target.disabled = true;
@@ -3560,7 +3630,7 @@ setInterval(() => {
     refresh({ preserveBill: true }).catch((e) => notify(e.message));
 }, 30000);
 setInterval(() => {
-  if (state && route()[0] === "queue" && document.visibilityState === "visible" && !$(".drawer") && !document.activeElement?.matches("input,textarea,select") && !$(".queue-record-details[open]") && !busy)
+  if (state && route()[0] === "queue" && document.visibilityState === "visible" && !$(".drawer") && !document.activeElement?.matches("input,textarea,select") && !$(".queue-record-details[open]") && !busy && !queueSaving)
     refresh().catch((error) => notify(error.message));
 }, 10000);
 setInterval(updateQueueTimers, 1000);

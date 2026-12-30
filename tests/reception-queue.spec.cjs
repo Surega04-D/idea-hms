@@ -247,7 +247,8 @@ test("urgency and moving to the front are independent and reversible",async({pag
   await expect(patientCell.getByRole("button",{name:"Move to front",exact:true})).toBeVisible();
   await expect(patientCell.getByRole("button",{name:"Mark as urgent",exact:true})).toBeEnabled();
   await expect(actionsCell.getByRole("button",{name:"Not appeared",exact:true})).toBeVisible();
-  await expect(actionsCell.getByRole("button")).toHaveCount(2);
+  await expect(actionsCell.getByRole("button",{name:"Cancel",exact:true})).toBeVisible();
+  await expect(actionsCell.getByRole("button")).toHaveCount(3);
   const nameBox=await patientCell.getByText(names[2],{exact:true}).boundingBox();
   const moveBox=await patientCell.getByRole("button",{name:"Move to front",exact:true}).boundingBox();
   const doneBox=await actionsCell.getByRole("button",{name:"Done",exact:true}).boundingBox();
