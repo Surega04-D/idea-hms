@@ -337,7 +337,7 @@ test('records filter completed or absent patients and show the correct saved dat
  const previous=sql(`SELECT queue_date FROM queue_entry WHERE organization_party_id=${q(clinic.org)} AND queue_entry_id=${q(id)}`);
  await page.clock.install();await open(page,'queue/records');await page.getByLabel('Records date',{exact:true}).fill(previous);await expect(page.locator(`[data-record-id="${id}"]`)).toContainText('QA earlier completed work');
  const row=page.locator(`[data-record-id="${id}"]`);await row.locator('summary').click();await expect(row).toContainText('5m 00s');await expect(row).toContainText('10m 00s');await expect(row).toContainText('15m 00s');await page.clock.fastForward(11000);await expect(row.locator('details')).toHaveAttribute('open','');
- await page.getByLabel('Queue status',{exact:true}).selectOption('Skipped');await expect(page.locator('[data-record-id]')).toHaveCount(0);await expect(page.getByText('No entries match this status.',{exact:true})).toBeVisible();await page.getByLabel('Queue status',{exact:true}).selectOption('Completed');await expect(row).toBeVisible();
+ await page.getByLabel('Queue status',{exact:true}).selectOption('Skipped');await expect(page.locator('[data-record-id]')).toHaveCount(0);await expect(page.getByText('No records match these filters.',{exact:true})).toBeVisible();await page.getByLabel('Queue status',{exact:true}).selectOption('Completed');await expect(row).toBeVisible();
  await page.setViewportSize({width:390,height:844});expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);await expect(page.getByLabel('Records date',{exact:true})).toHaveValue(previous);
 });
 
