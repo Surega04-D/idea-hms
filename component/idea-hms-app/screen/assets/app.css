@@ -1093,6 +1093,12 @@ tbody tr:hover {
   gap: 10px;
   background: #fcfdfe;
 }
+.drawer-footer:has([data-action="invoice-prescription"]) {
+  flex-wrap: wrap;
+}
+.invoice-linked-prescription .prescription-print {
+  margin-top: 0;
+}
 .drawer form {
   display: contents;
 }
@@ -2259,6 +2265,73 @@ body:not(.auth-page) :is(.app-shell, .drawer) :is(strong, b) {
 .sop-history:empty{display:none}
 @media(max-width:600px){.sop-section{padding:12px}.prescription-print table{font-size:12px}}
 @media print{.prescription-print{break-inside:auto}.prescription-print tr{break-inside:avoid}}
+
+/* Standalone prescription document. */
+.prescription-sheet {
+  max-width: 760px;
+  margin-inline: auto;
+  background: var(--surface);
+}
+.prescription-letterhead {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 15px 24px;
+  padding-bottom: 17px;
+  border-bottom: 2px solid var(--brand-strong);
+}
+.prescription-clinic { display: flex; align-items: flex-start; gap: 12px; min-width: 0; overflow-wrap: anywhere; }
+.prescription-clinic > div { min-width: 0; }
+.prescription-clinic img { max-width: 76px; max-height: 50px; object-fit: contain; }
+.prescription-clinic-name { font-size: 17px; font-weight: 600; }
+.prescription-contact { margin-top: 3px; color: var(--muted); font-size: 12px; }
+.prescription-letterhead h2 { font-size: 24px; line-height: 1.2; }
+.prescription-details {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 20px;
+  margin: 18px 0 22px;
+  padding: 12px 15px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.prescription-details dt { color: var(--muted); font-size: 12px; }
+.prescription-details dd { margin: 3px 0 0; font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
+.prescription-sheet .prescription-print h3 { margin-bottom: 8px; font-size: 15px; }
+.prescription-sheet table { table-layout: fixed; white-space: normal; font-size: 13px; }
+.prescription-sheet th:first-child { width: 30%; }
+.prescription-sheet :is(th, td):last-child { text-align: right; }
+.prescription-sheet th:last-child { width: 21%; }
+.prescription-sheet table th {
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 600;
+  border-top: 1px solid var(--line);
+}
+.prescription-sheet table td { vertical-align: top; }
+.prescription-sheet td:first-child small { display: block; margin-top: 3px; color: var(--muted); }
+.prescription-sheet td:nth-child(2) div + div { margin-top: 3px; }
+.prescription-sheet tbody tr:last-child td { border-bottom: 1px solid var(--line); }
+.prescription-signature {
+  width: min(100%, 180px);
+  margin: 42px 0 0 auto;
+  padding-top: 6px;
+  border-top: 1px solid var(--ink);
+  text-align: center;
+  font-size: 12px;
+}
+@media screen and (max-width: 560px) {
+  .prescription-sheet { padding: 16px; }
+  .prescription-details { gap: 9px 12px; }
+  .prescription-sheet table :is(th, td) { padding-inline: 5px; }
+}
+@media print {
+  .bill-preview.prescription-sheet { max-width: none; min-height: 0; padding: 0 !important; }
+  .prescription-letterhead { border-color: var(--ink); }
+  .prescription-sheet :is(.prescription-letterhead, .prescription-details, .prescription-signature) { break-inside: avoid; }
+  .prescription-sheet .prescription-print h3 { break-after: avoid; }
+}
 
 .bill-items-print{max-width:100%;margin:0}
 @media(max-width:600px){.bill-items-print table{min-width:520px}}

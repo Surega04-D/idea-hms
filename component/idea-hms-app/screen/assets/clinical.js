@@ -78,11 +78,54 @@ export function createClinicalWorkflow(b) {
       finally{input.disabled=false;input.value='';$$('button[type="submit"]',form).forEach(x=>x.disabled=false);}
     });
   }
+  const readPrescription = value => typeof value === 'string' ? parse(value, null) : value;
   function prescription(value) {
-    const rx=typeof value==='string'?parse(value,null):value;
+    const rx = readPrescription(value);
     if(!rx?.medicines?.length)return '';
     const detailed=rx.medicines.some(m=>m.dose||m.duration),instructions=rx.medicines.some(m=>medicineDirections(m,true));
     return `<section class="prescription-print mt"><h2>Prescription</h2><p class="muted small">${esc(rx.doctorName)} · ${esc(b.day(rx.date))}</p><table><thead><tr><th>Medicine</th>${detailed?'<th>Dose & timing</th><th>Duration / Qty</th>':`<th>Qty</th>${instructions?'<th>Instructions</th>':''}`}</tr></thead><tbody>${rx.medicines.map(m=>`<tr><td><strong>${esc(m.medicineName)}</strong>${m.strength?`<div>${esc(m.strength)}</div>`:''}${detailed&&medicineDirections(m)?`<p class="small">${esc(medicineDirections(m))}</p>`:''}</td>${detailed?`<td>${esc(m.dose)}<br>${esc(m.frequency)}</td><td>${esc(m.duration)}<br>${esc(prescribedQuantity(m))}</td>`:`<td>${esc(prescribedQuantity(m))}</td>${instructions?`<td>${esc(medicineDirections(m,true))}</td>`:''}`}</tr>`).join('')}</tbody></table>${pharmacy()?'<p class="muted small mt">Prescribed quantities may differ from quantities supplied on the bill.</p>':''}</section>`;
+  }
+  function showPrescription(patient, value, footerExtra = '') {
+    const rx = readPrescription(value);
+    if (!rx?.medicines?.length) return;
+    const clinic = b.state.clinic;
+    const contact = [b.clinicAddress(), clinic.phone].filter(Boolean).map(esc).join('<br>');
+    const details = [
+      ['Patient', patient.name], ['Prescriber', rx.doctorName],
+      ['Patient ID', patient.mrn], ['Date', b.day(rx.date)]
+    ];
+    const rows = rx.medicines.map(medicine => {
+      const timing = [medicine.dose, medicine.frequency].filter(Boolean).join(' · ');
+      const duration = medicine.duration ? `Duration: ${medicine.duration}` : '';
+      const directions = [timing, medicineDirections(medicine), duration].filter(Boolean);
+      return `<tr>
+        <td><strong>${esc(medicine.medicineName)}</strong>${medicine.strength ? `<small>${esc(medicine.strength)}</small>` : ''}</td>
+        <td>${directions.length ? directions.map(line => `<div>${esc(line)}</div>`).join('') : '—'}</td>
+        <td>${esc(prescribedQuantity(medicine))}</td>
+      </tr>`;
+    }).join('');
+    const title = `Prescription · ${patient.mrn}`;
+    b.drawer('Prescription', `${patient.name} · ${patient.mrn}`, `
+      <section class="bill-preview prescription-sheet" aria-labelledby="prescription-sheet-title" data-title="${esc(title)}">
+        <header class="prescription-letterhead">
+          <div class="prescription-clinic">
+            ${clinic.billLogo ? `<img src="${esc(clinic.billLogo)}" alt="">` : ''}
+            <div><p class="prescription-clinic-name">${esc(clinic.name)}</p>${contact ? `<p class="prescription-contact">${contact}</p>` : ''}</div>
+          </div>
+          <h2 id="prescription-sheet-title">Prescription</h2>
+        </header>
+        <dl class="prescription-details">${details.map(([label, detail]) => `<div><dt>${label}</dt><dd>${esc(detail || '—')}</dd></div>`).join('')}</dl>
+        <section class="prescription-print">
+          <h3>Medications</h3>
+          <table>
+            <thead><tr><th scope="col">Medicine</th><th scope="col">Directions</th><th scope="col">Quantity</th></tr></thead>
+            <tbody>${rows}</tbody>
+          </table>
+          ${pharmacy() ? '<p class="muted small mt">Prescribed quantities may differ from quantities supplied on the bill.</p>' : ''}
+        </section>
+        <footer class="prescription-signature">Prescriber signature</footer>
+      </section>
+    `, 'Print prescription', null, true, footerExtra);
   }
   function visitDetails(v,canEdit,related=true) {
     const treatments=parse(v.treatmentsJson),medicines=parse(v.medicationsJson);
@@ -355,7 +398,8 @@ export function createClinicalWorkflow(b) {
       b.render();
     }else if(action==='clinical-bill-care-amend')b.simpleAction('Add amendment','The original care record stays unchanged.',area('Amendment','note','','required maxlength="10000"'),'Save amendment','bill.care.amend',{invoiceId:id});
     else if(action==='clinical-care-prescription'){
-      const record=b.state.billCareRecords.find(r=>r.invoiceId===id),p=b.patient(record.patientId);b.drawer('Prescription',`${p.name} · ${p.mrn}`,`<section class="bill-preview"><h2>${esc(b.state.clinic.name)}</h2><p>${esc(p.name)} · ${esc(p.mrn)}</p>${prescription({doctorName:b.memberName(record.doctorUserId),date:record.recordedAt,medicines:parse(record.medicationsJson)})}</section>`,'Print prescription',null,true);
+      const record=b.state.billCareRecords.find(r=>r.invoiceId===id);
+      showPrescription(b.patient(record.patientId), {doctorName:b.memberName(record.doctorUserId),date:record.recordedAt,medicines:parse(record.medicationsJson)});
     }else if(action==='clinical-patient-start'||action==='clinical-bill-record'){
       await recordPatient(id,action==='clinical-bill-record');
     }else if(action==='clinical-treatment-add'||action==='clinical-medicine-add'){
@@ -365,8 +409,8 @@ export function createClinicalWorkflow(b) {
       target.insertAdjacentHTML('beforeend',row(medicine?'medicine':'treatment'));
     }else if(action==='clinical-row-remove')el.closest('[data-clinical-kind]').remove();
     else if(action==='clinical-prescription'){
-      const visit=b.state.visits.find(v=>v.visitId===id),patient=b.patient(visit.patientId);
-      b.drawer('Prescription',`${patient.name} · ${patient.mrn}`,`<section class="bill-preview"><h2>${esc(b.state.clinic.name)}</h2><p>${esc(patient.name)} · ${esc(patient.mrn)}</p>${prescription({doctorName:b.memberName(visit.doctorUserId),date:visit.completedAt,medicines:parse(visit.medicationsJson)})}</section>`,'Print prescription',null,true);
+      const visit=b.state.visits.find(v=>v.visitId===id);
+      showPrescription(b.patient(visit.patientId), {doctorName:b.memberName(visit.doctorUserId),date:visit.completedAt,medicines:parse(visit.medicationsJson)});
     }else if(action==='clinical-file-archive')b.simpleAction('Archive file','The original remains in the clinical archive.',area('Reason','reason','','required maxlength="1000"'),'Archive file','attachment.archive',{attachmentId:id});
     else if(action==='clinical-bill-dismiss')b.simpleAction('No bill needed','Keep this clinical visit without a billing request.','<p>The clinical record remains unchanged.</p>','Confirm','visit.billDismiss',{visitId:id});
     else if(action==='clinical-bill'){
@@ -417,5 +461,5 @@ export function createClinicalWorkflow(b) {
       }catch(error){input.checked=false;b.notify(error.message);}
     });
   }
-  return {templateTools,templateListContent,healthForm,healthView,visitNote,editor,readRows,bindEditor,visitDetails,prescription,pending,supplyEditor,careNoteEditor,clinicianPicker,updateTags,linkMedicine,unlinkMedicine,billOnlyHistory,billingHistoryCard,prescriptionHistoryCard,filesHistory,readBillCare,updateBillSources,handle,bindBill,pharmacy};
+  return {templateTools,templateListContent,healthForm,healthView,visitNote,editor,readRows,bindEditor,visitDetails,prescription,showPrescription,pending,supplyEditor,careNoteEditor,clinicianPicker,updateTags,linkMedicine,unlinkMedicine,billOnlyHistory,billingHistoryCard,prescriptionHistoryCard,filesHistory,readBillCare,updateBillSources,handle,bindBill,pharmacy};
 }

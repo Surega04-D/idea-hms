@@ -194,8 +194,8 @@ test('named treatment templates are created in the UI and copied into billing an
  expect(await page.locator('.bill-line.item').count()).toBe(1);
  await page.screenshot({path:'.local/prescription-template-billing.png',fullPage:true});
  await page.getByRole('button',{name:'Save bill',exact:true}).click();
- await expect(page.locator('.bill-preview .prescription-print')).toContainText('QA medicine A');
- await expect(page.locator('.bill-preview .prescription-print')).toContainText('At 6:00 PM');
+ await expect(page.locator('.invoice-linked-prescription .prescription-print')).toContainText('QA medicine A');
+ await expect(page.locator('.invoice-linked-prescription .prescription-print')).toContainText('At 6:00 PM');
  const s=await state(),issued=s.invoices.find(i=>i.patientId===p),rx=JSON.parse(issued.prescriptionJson);
  expect(rx.medicines).toHaveLength(3);expect(rx.medicines[1].quantity).toBe(4);expect(Number(issued.total)).toBe(250);
  expect(s.lines.filter(l=>l.invoiceId===issued.invoiceId)).toHaveLength(1);
@@ -304,7 +304,8 @@ test('unpriced saved medicine templates do not move stock and stale or archived 
  await page.getByLabel('Prescription template',{exact:true}).selectOption(id);await page.getByRole('button',{name:'Add to prescription',exact:true}).click();await expect(page.getByLabel('Prescription medicine',{exact:true})).toHaveValue('QA template stock medicine');
  await expect(page.getByLabel('Supply here',{exact:true})).not.toBeChecked();
  expect(Number((await state()).medicines.find(m=>m.serviceId===medId).onHand)).toBe(10);
- await page.getByRole('button',{name:'Save bill',exact:true}).click();await expect(page.locator('.bill-preview')).toContainText('QA template stock medicine');
+ await page.getByRole('button',{name:'Save bill',exact:true}).click();await expect(page.locator('.invoice-linked-prescription .prescription-print')).toContainText('QA template stock medicine');
+ await expect(page.locator('.bill-preview')).not.toContainText('QA template stock medicine');
  const end=await state();expect(Number(end.medicines.find(m=>m.serviceId===medId).onHand)).toBe(10);expect(end.medicines.find(m=>m.serviceId===medId).unitPrice??null).toBeNull();
  await bill(page,p);await page.getByLabel('Prescription template',{exact:true}).selectOption(id);
  ok(await clinic.api.action('medicine.status',{serviceId:medId,active:'N'}));
@@ -323,6 +324,6 @@ test('name-only templates stay independent when the catalogue later adds a medic
  await bill(page,p);await page.getByLabel('Treatment / medicine',{exact:true}).selectOption('custom');await page.getByLabel('Item description',{exact:true}).fill('QA consultation');await page.getByLabel('Unit price',{exact:true}).fill('100');
  await page.getByLabel('Prescription template',{exact:true}).selectOption(id);await page.getByRole('button',{name:'Add to prescription',exact:true}).click();
  await expect(page.getByLabel('Prescription medicine',{exact:true})).toHaveValue(name);await expect(page.getByLabel('Supply here',{exact:true})).toHaveCount(0);
- await page.getByRole('button',{name:'Save bill',exact:true}).click();await expect(page.locator('.bill-preview .prescription-print')).toContainText(name);
+ await page.getByRole('button',{name:'Save bill',exact:true}).click();await expect(page.locator('.invoice-linked-prescription .prescription-print')).toContainText(name);
  const s=await state(),invoice=s.invoices.find(i=>i.patientId===p),med=JSON.parse(invoice.prescriptionJson).medicines[0];expect(med.serviceId??null).toBeNull();expect(med.unit).toBe('item');expect(s.lines.some(l=>l.invoiceId===invoice.invoiceId&&l.serviceId===savedId)).toBe(false);
 });

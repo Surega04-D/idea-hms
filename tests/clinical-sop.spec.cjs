@@ -345,5 +345,16 @@ test('a clinician records food timing and an as-needed condition without a presc
  await page.getByLabel('Dose',{exact:true}).fill('QA prescribed dose');await page.getByLabel('Duration',{exact:true}).fill('QA prescribed duration');await page.getByLabel('Food timing · optional',{exact:true}).selectOption('Before food');await page.getByLabel('Only when needed for · optional',{exact:true}).fill('pain');await page.getByRole('button',{name:'Complete visit',exact:true}).click();await expect(page.getByRole('dialog')).toHaveCount(0);
  const snapshot=ok(await clinic.api.state()),stored=JSON.parse(snapshot.visits.find(x=>x.visitId===v.visitId).medicationsJson)[0];expect(stored).toMatchObject({unit:'item',mealTiming:'Before food',asNeededFor:'pain',frequency:''});
  await page.getByRole('tab',{name:'Prescriptions',exact:true}).click();await expect(page.locator('#care-prescriptions')).toContainText('Before food');await page.getByRole('button',{name:'Print prescription',exact:true}).click();await expect(page.getByRole('dialog')).toContainText('Only when needed for: pain');await page.getByRole('button',{name:'Close dialog',exact:true}).click();
- const bill=ok(await clinic.api.action('invoice.checkout',{patientId:p,visitId:v.visitId,lines:[{description:'QA consultation',quantity:1,unitPrice:100}]})).id;await page.goto(baseURL+'/#/billing/invoices/'+bill);await page.reload();await expect(page.locator('.bill-preview .prescription-print')).toContainText('Before food');await expect(page.locator('.bill-preview .prescription-print')).toContainText('Only when needed for: pain');await expect(page.locator('.bill-preview .prescription-print')).not.toContainText('tablet');
+ const bill=ok(await clinic.api.action('invoice.checkout',{patientId:p,visitId:v.visitId,lines:[{description:'QA consultation',quantity:1,unitPrice:100}]})).id;await page.goto(baseURL+'/#/billing/invoices/'+bill);await page.reload();await expect(page.locator('.invoice-linked-prescription .prescription-print')).toContainText('Before food');await expect(page.locator('.invoice-linked-prescription .prescription-print')).toContainText('Only when needed for: pain');await expect(page.locator('.invoice-linked-prescription .prescription-print')).not.toContainText('tablet');
+ await expect(page.getByRole('button',{name:'Print bill',exact:true})).toBeVisible();
+ await page.getByRole('button',{name:'Print prescription',exact:true}).click();
+ const dialog=page.getByRole('dialog',{name:'Prescription',exact:true});
+ await expect(dialog).toContainText('QA when-needed medicine');
+ await expect(dialog.locator('.bill-items-print')).toHaveCount(0);
+ await page.emulateMedia({media:'print'});
+ await expect(page.locator('.drawer .prescription-print')).toBeVisible();
+ await expect(page.locator('.invoice-detail-page .bill-items-print')).toBeHidden();
+ await page.emulateMedia({media:'screen'});
+ await dialog.getByRole('button',{name:'Close dialog',exact:true}).click();
+ await expect(page.getByRole('button',{name:'Print bill',exact:true})).toBeVisible();
 });

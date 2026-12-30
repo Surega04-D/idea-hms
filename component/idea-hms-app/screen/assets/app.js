@@ -1,4 +1,4 @@
-import { billSection, createClinicalWorkflow } from "./clinical.js?v=0.2.0-patient-card-notes1";
+import { billSection, createClinicalWorkflow } from "./clinical.js?v=0.2.0-prescription-sheet1";
 // Idea HMS: a small Moqui-backed clinic workspace. All records come from the server.
 import { initSpeech } from "./speech.js?v=0.2.0-billing11";
 import "./loading.js?v=0.2.0-r1";
@@ -430,7 +430,7 @@ initSpeech({ api, enabled: () => Boolean(state?.speechEnabled) });
 const clinical = createClinicalWorkflow({
   get state(){return state;},get billDraft(){return billDraft;},
   esc,field,area,select,button,day,memberName,patient,canManage,api,refresh,mutate,
-  drawer,closeDrawer,go,notify,simpleAction,render,visitForm,captureBillDraft,startBill,localDate,stamp
+  drawer,closeDrawer,go,notify,simpleAction,render,visitForm,captureBillDraft,startBill,localDate,stamp,clinicAddress
 });
 async function api(path, body) {
   busy++;
@@ -2665,13 +2665,15 @@ function invoiceView(id, fullPage = false) {
   const lines = state.lines.filter((l) => l.invoiceId === id);
   const b = balance(inv.patientId);
   const planned = inv.status === "Draft" ? plannedPayments(inv) : [];
+  const prescription = clinical.prescription(inv.prescriptionJson);
+  const printPrescription = prescription ? button("Print prescription", "invoice-prescription", id, "", "print") : "";
   const planNote = planned.length
     ? `<section class="card draft-payment-plan no-print mb"><div class="card-body"><h3>Payments to record when issued</h3>${planned.map((row) => `<div class="between mt"><span>${esc(row.method)}${row.reference ? ` · ${esc(row.reference)}` : ""}</span><strong>${money(row.amount)}</strong></div>`).join("")}<p class="muted small mt">This is a saved draft. No payment has been recorded yet. Issue bill to finish.</p></div></section>`
     : "";
-  const body = `${planNote}${billSheet(inv.invoiceNumber || "Draft bill", `<h2>${esc(inv.invoiceNumber || "DRAFT")}</h2><p class="small muted mt">${esc(day(inv.issuedAt || inv.createdAt))}</p><div class="mt">${pill(invoiceStatus(inv))}</div>`, `<div class="between mb"><div><div class="eyebrow mb">BILL TO</div><strong>${esc(p.name)}</strong><p class="small muted gap-top-5">${esc(p.mrn)} · ${esc(p.phone)}</p></div>${inv.dueDate ? `<div class="small muted">Due: ${day(inv.dueDate)}</div>` : ""}</div><div class="table-wrap bill-items-print"><table><thead><tr><th>Item</th><th class="right">Qty</th><th>Unit</th><th class="right">Rate</th><th class="right">Amount</th></tr></thead><tbody>${lines.map((l) => `<tr><td>${esc(l.description)}<div class="roll-only">${esc(Number(l.quantity))} ${esc(l.unit || "item")} × ${money(l.unitPrice)}</div>${(l.batches || []).map((batch) => `<div class="muted small">Batch ${esc(batch.batchNumber)} · Exp ${esc(day(batch.expiryDate))} · ${esc(Number(batch.quantity))} ${esc(l.unit)}</div>`).join("")}</td><td class="right">${esc(Number(l.quantity))}</td><td>${esc(l.unit || "item")}</td><td class="right">${money(l.unitPrice)}</td><td class="right">${money(l.amount)}</td></tr>`).join("")}</tbody></table></div><div class="print-total"><span>Total</span><strong>${money(inv.total)}</strong></div>${inv.status === "Issued" ? `<div class="ledger-balance between"><span>Paid: ${money(inv.paid)}</span><strong>Due: ${money(inv.due)}</strong></div>` : ""}${inv.status === "Cancelled" ? `<div class="info-box">Cancelled: ${esc(inv.cancelReason)}</div>` : ""}${clinical.prescription(inv.prescriptionJson)}${nextAppointmentSummary(inv)}`)}<div class="row mt no-print">${canManage("billing") && inv.status === "Draft" ? button("Edit draft", "invoice-edit", id, "", "edit") + button("Issue bill", "invoice-issue", id, "primary", "check") : ""}${canManage("billing") && inv.status === "Issued" && Number(inv.due) > 0 ? button("Collect payment", "payment", id, "primary", "billing") : ""}${canManage("billing") && inv.status === "Issued" && Number(inv.due) > 0 && Number(b.advance) > 0 ? button("Apply advance", "advance-apply", id, "", "rupee") : ""}${owner() && inv.status !== "Cancelled" ? button("Cancel bill", "invoice-cancel", id, "danger") : ""}</div>`;
+  const body = `${planNote}${billSheet(inv.invoiceNumber || "Draft bill", `<h2>${esc(inv.invoiceNumber || "DRAFT")}</h2><p class="small muted mt">${esc(day(inv.issuedAt || inv.createdAt))}</p><div class="mt">${pill(invoiceStatus(inv))}</div>`, `<div class="between mb"><div><div class="eyebrow mb">BILL TO</div><strong>${esc(p.name)}</strong><p class="small muted gap-top-5">${esc(p.mrn)} · ${esc(p.phone)}</p></div>${inv.dueDate ? `<div class="small muted">Due: ${day(inv.dueDate)}</div>` : ""}</div><div class="table-wrap bill-items-print"><table><thead><tr><th>Item</th><th class="right">Qty</th><th>Unit</th><th class="right">Rate</th><th class="right">Amount</th></tr></thead><tbody>${lines.map((l) => `<tr><td>${esc(l.description)}<div class="roll-only">${esc(Number(l.quantity))} ${esc(l.unit || "item")} × ${money(l.unitPrice)}</div>${(l.batches || []).map((batch) => `<div class="muted small">Batch ${esc(batch.batchNumber)} · Exp ${esc(day(batch.expiryDate))} · ${esc(Number(batch.quantity))} ${esc(l.unit)}</div>`).join("")}</td><td class="right">${esc(Number(l.quantity))}</td><td>${esc(l.unit || "item")}</td><td class="right">${money(l.unitPrice)}</td><td class="right">${money(l.amount)}</td></tr>`).join("")}</tbody></table></div><div class="print-total"><span>Total</span><strong>${money(inv.total)}</strong></div>${inv.status === "Issued" ? `<div class="ledger-balance between"><span>Paid: ${money(inv.paid)}</span><strong>Due: ${money(inv.due)}</strong></div>` : ""}${inv.status === "Cancelled" ? `<div class="info-box">Cancelled: ${esc(inv.cancelReason)}</div>` : ""}${nextAppointmentSummary(inv)}`)}${prescription ? `<section class="card mt no-print invoice-linked-prescription"><div class="card-body">${prescription}</div></section>` : ""}<div class="row mt no-print">${canManage("billing") && inv.status === "Draft" ? button("Edit draft", "invoice-edit", id, "", "edit") + button("Issue bill", "invoice-issue", id, "primary", "check") : ""}${canManage("billing") && inv.status === "Issued" && Number(inv.due) > 0 ? button("Collect payment", "payment", id, "primary", "billing") : ""}${canManage("billing") && inv.status === "Issued" && Number(inv.due) > 0 && Number(b.advance) > 0 ? button("Apply advance", "advance-apply", id, "", "rupee") : ""}${owner() && inv.status !== "Cancelled" ? button("Cancel bill", "invoice-cancel", id, "danger") : ""}</div>`;
   if (fullPage)
     return layout(
-      `<div class="invoice-detail-page"><div class="breadcrumb no-print"><a href="#/billing/invoices">Invoices</a>${icon("chevron", 11)}<span>${esc(inv.invoiceNumber || "Draft bill")}</span></div>${heading(inv.invoiceNumber || "Draft bill", "Bill and patient account status.", `<a class="btn" href="#/billing/invoices">${icon("back", 16)} Back to invoices</a><a class="btn" href="#/billing/accounts/${inv.patientId}">Open account</a>` + button("Print bill", "print", "", "primary", "print"))}${body}<div class="row mt no-print"><a class="text-btn" href="#/billing/invoices">Back to invoices</a></div></div>`,
+      `<div class="invoice-detail-page"><div class="breadcrumb no-print"><a href="#/billing/invoices">Invoices</a>${icon("chevron", 11)}<span>${esc(inv.invoiceNumber || "Draft bill")}</span></div>${heading(inv.invoiceNumber || "Draft bill", "Bill and patient account status.", `<a class="btn" href="#/billing/invoices">${icon("back", 16)} Back to invoices</a><a class="btn" href="#/billing/accounts/${inv.patientId}">Open account</a>` + printPrescription + button("Print bill", "print", "", "primary", "print"))}${body}<div class="row mt no-print"><a class="text-btn" href="#/billing/invoices">Back to invoices</a></div></div>`,
       "billing",
     );
   drawer(
@@ -2681,6 +2683,7 @@ function invoiceView(id, fullPage = false) {
     "Print bill",
     null,
     true,
+    printPrescription,
   );
 }
 function paymentForm(invoiceId = "", patientId = "") {
@@ -3179,6 +3182,13 @@ document.addEventListener("click", async (event) => {
       case "invoice-view":
         invoiceView(id);
         break;
+      case "invoice-prescription": {
+        const invoice = state.invoices.find((item) => item.invoiceId === id);
+        if (!invoice) break;
+        const back = el.closest(".drawer") ? button("Back to bill", "invoice-view", id, "", "back") : "";
+        clinical.showPrescription(patient(invoice.patientId), invoice.prescriptionJson, back);
+        break;
+      }
       case "invoice-issue":
         await mutate("invoice.issue", { invoiceId: id, draftVersion: state.invoices.find((i) => i.invoiceId === id)?.draftVersion });
         invoiceView(
@@ -3570,7 +3580,6 @@ window.addEventListener("beforeprint", () => {
   setPaper();
   if (!sheet) return;
   screenTitle = document.title;
-  // Prescriptions have no title of their own, so they keep the page title.
   document.title = sheet.dataset.title || screenTitle;
 });
 window.addEventListener("afterprint", () => {
